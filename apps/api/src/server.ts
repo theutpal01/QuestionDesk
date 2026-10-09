@@ -18,9 +18,6 @@ const app = express();
 const port = Number(process.env.PORT ?? 3000);
 const webOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
 const imgbbApiKey = process.env.IMGBB_API_KEY;
-if (process.env.NODE_ENV === 'production' && !process.env.WEB_ORIGIN) {
-  throw new Error('WEB_ORIGIN must be configured in production.');
-}
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(cors({ origin: webOrigin, credentials: true }));

@@ -2,7 +2,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const localEnvPath = fileURLToPath(new URL('../../../.env', import.meta.url));
 if (existsSync(localEnvPath)) process.loadEnvFile(localEnvPath);
@@ -109,21 +109,27 @@ const errors: ErrorRequestHandler = (error, request, response, _next) => {
 };
 app.use(errors);
 
-const host = process.env.HOST ?? (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
-const server = app.listen(port, host, () => console.info(`API listening on ${host}:${port}`));
-const stopSheetsWorker = databasePool
-  ? startSheetsSyncWorker(databasePool, (message) => console.error(message))
-  : async () => undefined;
+export { app };
+export default app;
 
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => {
-    server.close(() => {
-      void (async () => {
-        await stopSheetsWorker();
-        await databasePool?.end();
-        process.exit(0);
-      })();
+const isStandaloneProcess = !process.env.VERCEL && process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isStandaloneProcess) {
+  const host = process.env.HOST ?? (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+  const server = app.listen(port, host, () => console.info(`API listening on ${host}:${port}`));
+  const stopSheetsWorker = databasePool
+    ? startSheetsSyncWorker(databasePool, (message) => console.error(message))
+    : async () => undefined;
+
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(signal, () => {
+      server.close(() => {
+        void (async () => {
+          await stopSheetsWorker();
+          await databasePool?.end();
+          process.exit(0);
+        })();
+      });
     });
-  });
+  }
 }
 

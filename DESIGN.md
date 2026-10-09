@@ -35,22 +35,22 @@ colors:
   dark-primary-hover: "#aecbfa"
 typography:
   body:
-    fontFamily: "Roboto, Arial, sans-serif"
+    fontFamily: "Manrope, sans-serif"
     fontSize: "16px"
     fontWeight: 400
     lineHeight: 1.55
   label:
-    fontFamily: "Roboto, Arial, sans-serif"
+    fontFamily: "Manrope, sans-serif"
     fontSize: "14px"
     fontWeight: 650
     lineHeight: 1.4
   title:
-    fontFamily: "Roboto, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque, Manrope, sans-serif"
     fontSize: "clamp(28px, 3vw, 38px)"
     fontWeight: 650
     lineHeight: 1.15
   display:
-    fontFamily: "Roboto, Arial, sans-serif"
+    fontFamily: "Bricolage Grotesque, Manrope, sans-serif"
     fontSize: "clamp(40px, 6vw, 70px)"
     fontWeight: 650
     lineHeight: 1.04
@@ -127,11 +127,11 @@ Dark mode uses graphite canvas/surfaces, light text, a blue candidate surround, 
 
 ## Typography
 
-**Display Font:** Roboto (Arial, sans-serif fallback)  
-**Body Font:** Roboto (Arial, sans-serif fallback)  
-**Label/Mono Font:** Labels use Roboto; code uses `ui-monospace, SFMono-Regular, Menlo, monospace`.
+**Display Font:** Bricolage Grotesque (Manrope, sans-serif fallback)  
+**Body Font:** Manrope (sans-serif fallback)  
+**Label/Mono Font:** Labels use Manrope; code uses `ui-monospace, SFMono-Regular, Menlo, monospace`.
 
-**Character:** Familiar, direct sans-serif typography supports long-form question writing and quick workflow scanning. Hierarchy comes from size, weight, and line height rather than decorative typefaces.
+**Character:** Bricolage Grotesque gives headings a distinctive, warm voice; Manrope keeps long-form questions, labels, and workflow scanning calm and legible. Hierarchy comes from size, weight, and line height.
 
 ### Hierarchy
 - **Display** (650, `clamp(40px, 6vw, 70px)`, 1.04): Sign-in story headline.

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Check, ChevronsLeft, FileText, House, Layers3, LogOut, ShieldCheck } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 import { notifyError } from './ToastNotifications';
+import { GdgMark } from './GdgMark';
 
 export type PortalSession = {
   user: { id: string; email: string; displayName: string };
@@ -71,7 +72,7 @@ export function PortalLayout({ session, active, children, title }: {
   }
   return <div className={`app-shell${sidebar.collapsed ? ' sidebar-collapsed' : ''}`}>
     <aside id="main-sidebar" className="sidebar">
-      <div className="sidebar-header"><a className="brand" href="/dashboard" title="My workspace"><span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span className="brand-copy"><strong>Google Developers</strong><small>GDG Recruitment</small></span></a><SidebarCollapseControl collapsed={sidebar.collapsed} onToggle={sidebar.toggle} /></div>
+      <div className="sidebar-header"><a className="brand" href="/dashboard" title="My workspace"><GdgMark /><span className="brand-copy"><strong>Google Developers</strong><small>GDG Recruitment</small></span></a><SidebarCollapseControl collapsed={sidebar.collapsed} onToggle={sidebar.toggle} /></div>
       <div className="workspace-label">Recruitment 2026</div>
       <nav className="main-nav" aria-label="Platform sections">
         <a className={active === 'dashboard' ? 'nav-active' : 'nav-placeholder'} aria-label="My workspace" aria-current={active === 'dashboard' ? 'page' : undefined} href="/dashboard" title="My workspace"><House size={19} /><span>My workspace</span></a>
@@ -86,12 +87,12 @@ export function PortalLayout({ session, active, children, title }: {
       </div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><span className="back-link"><span className="topbar-mark" aria-hidden="true"><i /><i /><i /><i /></span><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>{title}</strong></span><div className="topbar-right"><span>{session.user.email}</span><ThemeToggle /></div></header>
+      <header className="topbar"><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>{title}</strong></span><div className="topbar-right"><span>{session.user.email}</span><ThemeToggle /></div></header>
       {children}
     </main>
   </div>;
 }
 
 export function PortalLoading({ loading, message }: { loading: boolean; message: string }) {
-  return <main className="portal-loading" aria-live="polite"><div className="portal-loading-tools"><div className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></div><ThemeToggle /></div><div className="portal-loading-mark" aria-hidden="true">G</div><h1>{loading ? 'Opening your workspace…' : 'Sign in required'}</h1><p>{message || (loading ? 'Checking your Google account and access.' : 'Sign in with your allowlisted Google account to continue.')}</p>{!loading && <a className="submit-button" href="/api/v1/auth/google/start">Continue with Google</a>}</main>;
+  return <main className="portal-loading" aria-live="polite"><div className="portal-loading-tools"><GdgMark /><ThemeToggle /></div><div className="portal-loading-mark" aria-hidden="true">G</div><h1>{loading ? 'Opening your workspace…' : 'Sign in required'}</h1><p>{message || (loading ? 'Checking your Google account and access.' : 'Sign in with your allowlisted Google account to continue.')}</p>{!loading && <a className="submit-button" href="/api/v1/auth/google/start">Continue with Google</a>}</main>;
 }

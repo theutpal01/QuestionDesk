@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, Eye, FileText, House, Image as ImageIcon, Layers3, LogOut, Save, Settings2, ShieldCheck, Sparkles, UploadCloud, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, Eye, FileText, House, Image as ImageIcon, Layers3, LogOut, Monitor, Save, Settings2, ShieldCheck, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react';
 import { candidateQuestionSchema, questionContentSchema, questionDraftSchema, type CandidateImage, type CandidateQuestion, type QuestionContent, type UploadedImage } from '@gdg/shared';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { CodeHighlight } from '../components/CodeHighlight';
 import { SidebarCollapseControl, useSidebarCollapse } from '../components/PortalLayout';
 import { ThemeToggle } from '../components/ThemeToggle';
+import { GdgMark } from '../components/GdgMark';
 import { notifyError, notifySuccess, useToastMessage } from '../components/ToastNotifications';
 import { FcGoogle } from 'react-icons/fc';
 
@@ -129,8 +130,12 @@ export function AuthoringPage() {
   const [difficulty, setDifficulty] = useState('Medium');
   const [questionImage, setQuestionImage] = useState<UploadedImage>();
   const [uploadStates, setUploadStates] = useState<Record<string, UploadState>>({});
-  const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
+  const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('preview');
   const [showPrivate, setShowPrivate] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [previewSettingsOpen, setPreviewSettingsOpen] = useState(false);
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('mobile');
+  const [fullPreview, setFullPreview] = useState(false);
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' });
   const canBrowseApprovedBank = auth.status === 'signed_in' && auth.roles.some((role) => ['DOMAIN_LEAD', 'ADMIN', 'COMMUNITY_LEAD'].includes(role.role));
   const [memberPolicies, setMemberPolicies] = useState<MemberPolicy[]>([]);
@@ -482,7 +487,7 @@ export function AuthoringPage() {
   if (auth.status === 'loading' || (auth.status === 'signed_in' && !draftReady)) return <div className="auth-loading" role="status">Loading your GDG workspace…</div>;
   if (auth.status === 'signed_out') return <main className="sign-in-page">
     <div className="signin-story">
-      <div className="brand sign-in-brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span className="brand-copy"><strong>Google Developers</strong><small>GDG on Campus · Recruitment</small></span></div>
+      <div className="brand sign-in-brand"><GdgMark /><span className="brand-copy"><strong>Google Developers</strong><small>GDG on Campus · Recruitment</small></span></div>
       <div className="signin-network" aria-hidden="true"><svg viewBox="0 0 500 300" fill="none"><path d="M39 221 132 164l84 52 82-120 161 91M132 164l28-115 140 47M216 216l75 53 87-82M291 96l118-45" /><circle cx="39" cy="221" r="8" /><circle cx="132" cy="164" r="9" /><circle cx="160" cy="49" r="8" /><circle cx="216" cy="216" r="11" /><circle cx="291" cy="96" r="10" /><circle cx="379" cy="187" r="8" /><circle cx="459" cy="187" r="9" /><circle cx="409" cy="51" r="8" /><circle cx="291" cy="269" r="7" /></svg><span className="network-tag tag-one">question → insight</span><span className="network-tag tag-two">shared by GDG</span></div>
       <h1>Where great questions meet great minds.</h1><p>A focused workspace for the people building this year’s recruitment questions together.</p>
       <div className="signin-proof"><span className="proof-dots"><i /><i /><i /><i /></span><span>Write clearly. Review thoughtfully. Build the question bank together.</span></div>
@@ -496,7 +501,7 @@ export function AuthoringPage() {
 
   return <div className={`app-shell${sidebar.collapsed ? ' sidebar-collapsed' : ''}`}>
     <aside id="main-sidebar" className="sidebar" aria-label="Main navigation">
-      <div className="sidebar-header"><div className="brand"><span className="brand-mark" aria-hidden="true"><i /><i /><i /><i /></span><span className="brand-copy"><strong>Google Developers</strong><small>GDG Recruitment</small></span></div><SidebarCollapseControl collapsed={sidebar.collapsed} onToggle={sidebar.toggle} /></div>
+      <div className="sidebar-header"><div className="brand"><GdgMark /><span className="brand-copy"><strong>Google Developers</strong><small>GDG Recruitment</small></span></div><SidebarCollapseControl collapsed={sidebar.collapsed} onToggle={sidebar.toggle} /></div>
       <div className="workspace-label">Recruitment 2026</div>
       <nav className="main-nav" aria-label="Platform sections">
         <a className="nav-placeholder" href="/dashboard" aria-label="My workspace" title="My workspace"><House size={19} /><span>My workspace</span></a>
@@ -509,7 +514,9 @@ export function AuthoringPage() {
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><span className="back-link"><span className="topbar-mark" aria-hidden="true"><i /><i /><i /><i /></span><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>Question studio</strong></span><div className="topbar-right"><span className="saved-state" role="status" aria-live="polite"><span className={`save-dot ${saveState === 'saved' && !isDirty ? 'saved' : 'unsaved'}`} />{saveState === 'saving' ? 'Saving draft…' : saveState === 'submitting' ? 'Submitting…' : saveState === 'saved' && !isDirty ? 'Saved' : questionId ? `Revision ${questionVersion} · unsaved changes` : isDirty ? 'Unsaved changes' : 'New draft'}</span><ThemeToggle /><button className="icon-button" type="button" aria-label="Help" disabled><CircleHelp size={20} /></button></div></header>
+      <header className="topbar"><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>Question studio</strong></span><div className="topbar-right"><span className="saved-state" role="status" aria-live="polite"><span className={`save-dot ${saveState === 'saved' && !isDirty ? 'saved' : 'unsaved'}`} />{saveState === 'saving' ? 'Saving draft…' : saveState === 'submitting' ? 'Submitting…' : saveState === 'saved' && !isDirty ? 'Saved' : questionId ? `Revision ${questionVersion} · unsaved changes` : isDirty ? 'Unsaved changes' : 'New draft'}</span><ThemeToggle /><button className="icon-button" type="button" aria-label="Help" aria-expanded={helpOpen} aria-controls="authoring-help-panel" onClick={() => setHelpOpen((open) => !open)}><CircleHelp size={20} /></button></div>
+        {helpOpen && <section className="authoring-help" id="authoring-help-panel" role="region" aria-labelledby="authoring-help-title"><div className="help-heading"><strong id="authoring-help-title">Question studio help</strong><button className="icon-button" type="button" aria-label="Close help" onClick={() => setHelpOpen(false)}><X size={17} /></button></div><ul><li><strong>Candidate view:</strong> check how the question, choices, images, and code example will appear. Use Preview settings to compare desktop and mobile widths.</li><li><strong>Private review details:</strong> answer keys, explanations, and reviewer notes stay hidden from candidates.</li><li><strong>Save and submit:</strong> drafts autosave while you edit; submit when the question is ready for review.</li></ul></section>}
+      </header>
       <div className="content-wrap">
         <div className="page-heading"><div><h1>Write a question</h1><p className="page-subtitle">Build for curious developers. See the candidate view as you go. Draft changes save automatically after a short pause.</p></div><span className={`status-chip ${(questionStatus ?? 'DRAFT').toLowerCase()}`}>{questionStatusLabel(questionStatus)}</span></div>
         {questionId && <section className="question-flow" aria-labelledby="question-flow-title">
@@ -536,7 +543,7 @@ export function AuthoringPage() {
           <button type="button" aria-pressed={mobileTab === 'preview'} className={mobileTab === 'preview' ? 'selected' : ''} onClick={() => setMobileTab('preview')}><Eye size={18} /> Candidate view</button>
         </div>
 
-        <div className="workbench">
+        <div className={`workbench${fullPreview ? ' preview-only' : ''}`}>
           <section className={`editor-pane ${mobileTab === 'preview' ? 'mobile-hidden' : ''}`} aria-labelledby="editor-title" onChangeCapture={(event) => {
             if ((event.target as HTMLInputElement).type !== 'file') markDraftEdited();
           }}>
@@ -578,9 +585,10 @@ export function AuthoringPage() {
           </section>
 
           <section className={`preview-pane ${mobileTab === 'edit' ? 'mobile-hidden' : ''}`} aria-labelledby="preview-title">
-            <div className="preview-head"><div><div className="preview-titleline"><Eye size={18} /><h2 id="preview-title">Candidate view</h2></div><p>Live preview, {round === 'r0' ? 'Round 0' : 'Round 1'}</p></div><button type="button" className="preview-more" aria-label="Preview settings" disabled><Settings2 size={19} /></button></div>
+            <div className="preview-head"><div><div className="preview-titleline"><Eye size={18} /><h2 id="preview-title">Candidate view</h2></div><p>Live preview, {round === 'r0' ? 'Round 0' : 'Round 1'}</p></div><div className="preview-head-actions">{fullPreview && <button type="button" className="secondary-action compact" onClick={() => { setFullPreview(false); setMobileTab('edit'); }}>Return to editor</button>}<button type="button" className="preview-more" aria-label="Preview settings" aria-expanded={previewSettingsOpen} aria-controls="preview-settings-panel" onClick={() => setPreviewSettingsOpen((open) => !open)}><Settings2 size={19} /></button></div></div>
+            {previewSettingsOpen && <div className="preview-settings" id="preview-settings-panel"><strong>Preview device</strong><div role="group" aria-label="Candidate preview device"><button type="button" className={previewDevice === 'desktop' ? 'selected' : ''} aria-pressed={previewDevice === 'desktop'} onClick={() => { setPreviewDevice('desktop'); setFullPreview(true); setMobileTab('preview'); }}><Monitor size={15} /> Desktop</button><button type="button" className={previewDevice === 'mobile' ? 'selected' : ''} aria-pressed={previewDevice === 'mobile'} onClick={() => { setPreviewDevice('mobile'); setFullPreview(false); setMobileTab('preview'); }}><Smartphone size={15} /> Mobile</button></div><small>Mobile shows a phone-sized preview in the split view. Desktop opens full-screen.</small></div>}
             <div className="preview-notice"><Sparkles size={17} /><span>Just as a candidate will see it</span><span className="notice-check"><Check size={15} /></span></div>
-            <CandidatePreview question={candidateQuestion} />
+            <div className={`candidate-preview-viewport ${previewDevice}`}><CandidatePreview question={candidateQuestion} /></div>
             <div className="privacy-footnote"><ShieldCheck size={17} /><span>Answer keys and reviewer notes are kept private.</span></div>
           </section>
         </div>

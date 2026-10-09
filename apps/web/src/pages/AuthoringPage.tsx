@@ -134,7 +134,7 @@ export function AuthoringPage() {
   const [showPrivate, setShowPrivate] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [previewSettingsOpen, setPreviewSettingsOpen] = useState(false);
-  const [fitPreviewWidth, setFitPreviewWidth] = useState(true);
+  const [previewLayout, setPreviewLayout] = useState<'fit' | 'full'>('fit');
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' });
   const canBrowseApprovedBank = auth.status === 'signed_in' && auth.roles.some((role) => ['DOMAIN_LEAD', 'ADMIN', 'COMMUNITY_LEAD'].includes(role.role));
   const [memberPolicies, setMemberPolicies] = useState<MemberPolicy[]>([]);
@@ -519,7 +519,7 @@ export function AuthoringPage() {
 
     <main className="main-area">
       <header className="topbar"><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>Question studio</strong></span><div className="topbar-right"><span className="saved-state" role="status" aria-live="polite"><span className={`save-dot ${saveState === 'saved' && !isDirty ? 'saved' : 'unsaved'}`} />{saveState === 'saving' ? 'Saving draft…' : saveState === 'submitting' ? 'Submitting…' : saveState === 'saved' && !isDirty ? 'Saved' : questionId ? `Revision ${questionVersion} · unsaved changes` : isDirty ? 'Unsaved changes' : 'New draft'}</span><ThemeToggle /><button className="icon-button" type="button" aria-label="Help" aria-expanded={helpOpen} aria-controls="authoring-help-panel" onClick={() => setHelpOpen((open) => !open)}><CircleHelp size={20} /></button></div>
-        {helpOpen && <section className="authoring-help" id="authoring-help-panel" role="region" aria-labelledby="authoring-help-title"><div className="help-heading"><strong id="authoring-help-title">Question studio help</strong><button className="icon-button" type="button" aria-label="Close help" onClick={() => setHelpOpen(false)}><X size={17} /></button></div><ul><li><strong>Candidate view:</strong> check how the question, choices, images, and code example will appear. Use Preview settings to fit the preview to the available space or keep a comfortable reading width.</li><li><strong>Private review details:</strong> answer keys, explanations, and reviewer notes stay hidden from candidates.</li><li><strong>Save and submit:</strong> drafts autosave while you edit; submit when the question is ready for review.</li></ul></section>}
+        {helpOpen && <section className="authoring-help" id="authoring-help-panel" role="region" aria-labelledby="authoring-help-title"><div className="help-heading"><strong id="authoring-help-title">Question studio help</strong><button className="icon-button" type="button" aria-label="Close help" onClick={() => setHelpOpen(false)}><X size={17} /></button></div><ul><li><strong>Candidate view:</strong> Fit width keeps the editor and preview side by side. Full width hides the editor and shows the candidate preview full screen.</li><li><strong>Private review details:</strong> answer keys, explanations, and reviewer notes stay hidden from candidates.</li><li><strong>Save and submit:</strong> drafts autosave while you edit; submit when the question is ready for review.</li></ul></section>}
       </header>
       <div className="content-wrap">
         <div className="page-heading"><div><h1>Write a question</h1><p className="page-subtitle">Build for curious developers. See the candidate view as you go. Draft changes save automatically after a short pause.</p></div><span className={`status-chip ${(questionStatus ?? 'DRAFT').toLowerCase()}`}>{questionStatusLabel(questionStatus)}</span></div>
@@ -547,7 +547,7 @@ export function AuthoringPage() {
           <button type="button" aria-pressed={mobileTab === 'preview'} className={mobileTab === 'preview' ? 'selected' : ''} onClick={() => setMobileTab('preview')}><Eye size={18} /> Candidate view</button>
         </div>
 
-        <div className="workbench">
+        <div className={`workbench${previewLayout === 'full' ? ' preview-full' : ''}`}>
           <section className={`editor-pane ${mobileTab === 'preview' ? 'mobile-hidden' : ''}`} aria-labelledby="editor-title" onChangeCapture={(event) => {
             if (!questionReadOnly && (event.target as HTMLInputElement).type !== 'file') markDraftEdited();
           }}>
@@ -590,11 +590,11 @@ export function AuthoringPage() {
             {questionReadOnly ? <p className="question-readonly-note" role="status">Draft and submit actions are unavailable for this question.</p> : <div className="editor-actions"><button type="button" className="save-button" disabled={saveState === 'saving' || saveState === 'submitting' || hasUploadingImage} onClick={() => void saveDraft()}><Save size={18} /> {saveState === 'saving' ? 'Saving…' : 'Save draft'}</button><button type="button" className="submit-button" disabled={saveState === 'saving' || saveState === 'submitting' || hasUploadingImage} onClick={confirmSubmitForReview}>{saveState === 'submitting' ? 'Submitting…' : 'Submit for review'} <ArrowRight size={18} /></button></div>}
           </section>
 
-          <section className={`preview-pane ${mobileTab === 'edit' ? 'mobile-hidden' : ''}`} aria-labelledby="preview-title">
+          <section className={`preview-pane ${previewLayout === 'fit' && mobileTab === 'edit' ? 'mobile-hidden' : ''}`} aria-labelledby="preview-title">
             <div className="preview-head"><div><div className="preview-titleline"><Eye size={18} /><h2 id="preview-title">Candidate view</h2></div><p>Live preview, {round === 'r0' ? 'Round 0' : 'Round 1'}</p></div><button type="button" className="preview-more" aria-label="Preview settings" aria-expanded={previewSettingsOpen} aria-controls="preview-settings-panel" onClick={() => setPreviewSettingsOpen((open) => !open)}><Settings2 size={19} /></button></div>
-            {previewSettingsOpen && <div className="preview-settings" id="preview-settings-panel"><strong>Preview width</strong><div role="group" aria-label="Candidate preview width"><button type="button" className={fitPreviewWidth ? 'selected' : ''} aria-pressed={fitPreviewWidth} onClick={() => setFitPreviewWidth((fit) => !fit)}>Fit width</button></div><small>{fitPreviewWidth ? 'The preview fills the available width.' : 'The preview uses a comfortable reading width.'}</small></div>}
+            {previewSettingsOpen && <div className="preview-settings" id="preview-settings-panel"><strong>Preview layout</strong><div role="group" aria-label="Candidate preview layout"><button type="button" className={previewLayout === 'fit' ? 'selected' : ''} aria-pressed={previewLayout === 'fit'} onClick={() => { setPreviewLayout('fit'); setPreviewSettingsOpen(false); }}>Fit width</button><button type="button" className={previewLayout === 'full' ? 'selected' : ''} aria-pressed={previewLayout === 'full'} onClick={() => { setPreviewLayout('full'); setMobileTab('preview'); setPreviewSettingsOpen(false); }}>Full width</button></div><small>{previewLayout === 'fit' ? 'Keep the editor and candidate preview side by side.' : 'Show the candidate preview full screen.'}</small></div>}
             <div className="preview-notice"><Sparkles size={17} /><span>Just as a candidate will see it</span><span className="notice-check"><Check size={15} /></span></div>
-            <div className={`candidate-preview-viewport${fitPreviewWidth ? ' fit-width' : ''}`}><CandidatePreview question={candidateQuestion} /></div>
+            <div className={`candidate-preview-viewport${previewLayout === 'fit' ? ' fit-width' : ''}`}><CandidatePreview question={candidateQuestion} /></div>
             <div className="privacy-footnote"><ShieldCheck size={17} /><span>Answer keys and reviewer notes are kept private.</span></div>
           </section>
         </div>

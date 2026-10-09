@@ -198,7 +198,7 @@ A pill-shaped surface control shows the destination theme with a moon/sun icon a
 ## Do's and Don'ts
 
 ### Do:
-- **Do** use the Google Developers/GDG identity through the implemented four-color mark and clear GDG wording; do not imply an unprovided official logo asset.
+- **Do** use the provided four-color mark in `apps/web/public/icon.png` and clear GDG wording.
 - **Do** keep editor and candidate preview paired on desktop and preserve the draft when switching mobile views.
 - **Do** give private review material its own labeled and tinted region, separate from candidate content.
 - **Do** retain distinct light and dark surface, text, border, and blue-action tokens.

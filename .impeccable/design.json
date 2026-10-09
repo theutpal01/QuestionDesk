@@ -4,62 +4,247 @@
   "title": "Design System: GDG Recruitment Workspace",
   "extensions": {
     "colorMeta": {
-      "canvas": { "role": "neutral", "displayName": "Warm Canvas", "canonical": "#fffdf8" },
-      "canvas-soft": { "role": "neutral", "displayName": "Soft Paper", "canonical": "#f7f4ed" },
-      "surface": { "role": "neutral", "displayName": "White Surface", "canonical": "#ffffff" },
-      "surface-raised": { "role": "neutral", "displayName": "Raised Surface", "canonical": "#ffffff" },
-      "surface-candidate": { "role": "secondary", "displayName": "Candidate Blue Surround", "canonical": "#eef4ff" },
-      "ink": { "role": "neutral", "displayName": "Graphite Ink", "canonical": "#202124" },
-      "ink-soft": { "role": "neutral", "displayName": "Soft Graphite", "canonical": "#454950" },
-      "muted": { "role": "neutral", "displayName": "Muted Gray", "canonical": "#626773" },
-      "line": { "role": "neutral", "displayName": "Warm Divider", "canonical": "#dedbd3" },
-      "line-strong": { "role": "neutral", "displayName": "Strong Divider", "canonical": "#c9c5bb" },
-      "primary": { "role": "primary", "displayName": "Developer Blue", "canonical": "#1a73e8" },
-      "primary-hover": { "role": "primary", "displayName": "Deep Developer Blue", "canonical": "#1558b0" },
-      "google-blue": { "role": "primary", "displayName": "Google Blue", "canonical": "#4285f4" },
-      "google-red": { "role": "secondary", "displayName": "Google Red", "canonical": "#ea4335" },
-      "google-yellow": { "role": "tertiary", "displayName": "Google Yellow", "canonical": "#fbbc04" },
-      "google-green": { "role": "secondary", "displayName": "Google Green", "canonical": "#34a853" },
-      "success": { "role": "secondary", "displayName": "Success Green", "canonical": "#188038" },
-      "warning": { "role": "tertiary", "displayName": "Warning Amber", "canonical": "#f9ab00" },
-      "error": { "role": "secondary", "displayName": "Error Red", "canonical": "#d93025" },
-      "dark-canvas": { "role": "neutral", "displayName": "Graphite Canvas", "canonical": "#17191c" },
-      "dark-canvas-soft": { "role": "neutral", "displayName": "Dark Soft Surface", "canonical": "#202328" },
-      "dark-surface": { "role": "neutral", "displayName": "Dark Surface", "canonical": "#22262b" },
-      "dark-surface-raised": { "role": "neutral", "displayName": "Dark Raised Surface", "canonical": "#292e34" },
-      "dark-surface-candidate": { "role": "secondary", "displayName": "Dark Candidate Surround", "canonical": "#202e43" },
-      "dark-ink": { "role": "neutral", "displayName": "Light Ink", "canonical": "#f1f3f4" },
-      "dark-ink-soft": { "role": "neutral", "displayName": "Dark Soft Ink", "canonical": "#d5d9de" },
-      "dark-muted": { "role": "neutral", "displayName": "Dark Muted Gray", "canonical": "#aab1ba" },
-      "dark-line": { "role": "neutral", "displayName": "Dark Divider", "canonical": "#3a4048" },
-      "dark-line-strong": { "role": "neutral", "displayName": "Dark Strong Divider", "canonical": "#555d67" },
-      "dark-primary": { "role": "primary", "displayName": "Dark Developer Blue", "canonical": "#8ab4f8" },
-      "dark-primary-hover": { "role": "primary", "displayName": "Dark Hover Blue", "canonical": "#aecbfa" }
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Warm Canvas",
+        "canonical": "#fffdf8"
+      },
+      "canvas-soft": {
+        "role": "neutral",
+        "displayName": "Soft Paper",
+        "canonical": "#f7f4ed"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "White Surface",
+        "canonical": "#ffffff"
+      },
+      "surface-raised": {
+        "role": "neutral",
+        "displayName": "Raised Surface",
+        "canonical": "#ffffff"
+      },
+      "surface-candidate": {
+        "role": "secondary",
+        "displayName": "Candidate Blue Surround",
+        "canonical": "#eef4ff"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Graphite Ink",
+        "canonical": "#202124"
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft Graphite",
+        "canonical": "#454950"
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted Gray",
+        "canonical": "#626773"
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Warm Divider",
+        "canonical": "#dedbd3"
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Divider",
+        "canonical": "#c9c5bb"
+      },
+      "primary": {
+        "role": "primary",
+        "displayName": "Developer Blue",
+        "canonical": "#1a73e8"
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Deep Developer Blue",
+        "canonical": "#1558b0"
+      },
+      "google-blue": {
+        "role": "primary",
+        "displayName": "Google Blue",
+        "canonical": "#4285f4"
+      },
+      "google-red": {
+        "role": "secondary",
+        "displayName": "Google Red",
+        "canonical": "#ea4335"
+      },
+      "google-yellow": {
+        "role": "tertiary",
+        "displayName": "Google Yellow",
+        "canonical": "#fbbc04"
+      },
+      "google-green": {
+        "role": "secondary",
+        "displayName": "Google Green",
+        "canonical": "#34a853"
+      },
+      "success": {
+        "role": "secondary",
+        "displayName": "Success Green",
+        "canonical": "#188038"
+      },
+      "warning": {
+        "role": "tertiary",
+        "displayName": "Warning Amber",
+        "canonical": "#f9ab00"
+      },
+      "error": {
+        "role": "secondary",
+        "displayName": "Error Red",
+        "canonical": "#d93025"
+      },
+      "dark-canvas": {
+        "role": "neutral",
+        "displayName": "Graphite Canvas",
+        "canonical": "#17191c"
+      },
+      "dark-canvas-soft": {
+        "role": "neutral",
+        "displayName": "Dark Soft Surface",
+        "canonical": "#202328"
+      },
+      "dark-surface": {
+        "role": "neutral",
+        "displayName": "Dark Surface",
+        "canonical": "#22262b"
+      },
+      "dark-surface-raised": {
+        "role": "neutral",
+        "displayName": "Dark Raised Surface",
+        "canonical": "#292e34"
+      },
+      "dark-surface-candidate": {
+        "role": "secondary",
+        "displayName": "Dark Candidate Surround",
+        "canonical": "#202e43"
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Light Ink",
+        "canonical": "#f1f3f4"
+      },
+      "dark-ink-soft": {
+        "role": "neutral",
+        "displayName": "Dark Soft Ink",
+        "canonical": "#d5d9de"
+      },
+      "dark-muted": {
+        "role": "neutral",
+        "displayName": "Dark Muted Gray",
+        "canonical": "#aab1ba"
+      },
+      "dark-line": {
+        "role": "neutral",
+        "displayName": "Dark Divider",
+        "canonical": "#3a4048"
+      },
+      "dark-line-strong": {
+        "role": "neutral",
+        "displayName": "Dark Strong Divider",
+        "canonical": "#555d67"
+      },
+      "dark-primary": {
+        "role": "primary",
+        "displayName": "Dark Developer Blue",
+        "canonical": "#8ab4f8"
+      },
+      "dark-primary-hover": {
+        "role": "primary",
+        "displayName": "Dark Hover Blue",
+        "canonical": "#aecbfa"
+      }
     },
     "typographyMeta": {
-      "body": { "displayName": "Body", "purpose": "General interface and candidate-facing text." },
-      "label": { "displayName": "Label", "purpose": "Form labels and supporting controls." },
-      "title": { "displayName": "Page Title", "purpose": "Workspace and authoring page headings." },
-      "display": { "displayName": "Display", "purpose": "Sign-in story headline." },
-      "code": { "displayName": "Code", "purpose": "Candidate examples, inline code, and technical question content. Uses ui-monospace, SFMono-Regular, Menlo, monospace at 13px/1.55 for code blocks; inline code scales with surrounding text." }
+      "body": {
+        "displayName": "Body",
+        "purpose": "General interface and candidate-facing text."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Form labels and supporting controls."
+      },
+      "title": {
+        "displayName": "Page Title",
+        "purpose": "Workspace and authoring page headings."
+      },
+      "display": {
+        "displayName": "Display",
+        "purpose": "Sign-in story headline."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Candidate examples, inline code, and technical question content. Uses ui-monospace, SFMono-Regular, Menlo, monospace at 13px/1.55 for code blocks; inline code scales with surrounding text."
+      }
     },
     "shadows": [
-      { "name": "shadow-soft", "value": "0 8px 26px rgb(45 43 36 / 6%)", "purpose": "Ambient separation for panels and low-elevation surfaces in light theme." },
-      { "name": "shadow-lift", "value": "0 14px 35px rgb(45 43 36 / 11%)", "purpose": "Hover emphasis and sign-in card in light theme." },
-      { "name": "shadow-soft-dark", "value": "0 8px 26px rgb(0 0 0 / 20%)", "purpose": "Ambient separation in dark theme." },
-      { "name": "shadow-lift-dark", "value": "0 14px 35px rgb(0 0 0 / 30%)", "purpose": "Raised emphasis in dark theme." }
+      {
+        "name": "shadow-soft",
+        "value": "0 8px 26px rgb(45 43 36 / 6%)",
+        "purpose": "Ambient separation for panels and low-elevation surfaces in light theme."
+      },
+      {
+        "name": "shadow-lift",
+        "value": "0 14px 35px rgb(45 43 36 / 11%)",
+        "purpose": "Hover emphasis and sign-in card in light theme."
+      },
+      {
+        "name": "shadow-soft-dark",
+        "value": "0 8px 26px rgb(0 0 0 / 20%)",
+        "purpose": "Ambient separation in dark theme."
+      },
+      {
+        "name": "shadow-lift-dark",
+        "value": "0 14px 35px rgb(0 0 0 / 30%)",
+        "purpose": "Raised emphasis in dark theme."
+      }
     ],
     "motion": [
-      { "name": "ease-out", "value": "cubic-bezier(.2,.7,.2,1)", "purpose": "Shared settling curve for UI state changes." },
-      { "name": "page-arrive", "value": "340ms opacity and 7px vertical translation", "purpose": "One-shot workspace page entrance." },
-      { "name": "micro-interaction", "value": "150–220ms", "purpose": "Control, hover, and focus transitions." },
-      { "name": "progress", "value": "450ms transform", "purpose": "Contribution progress updates." },
-      { "name": "reduced-motion", "value": "Nonessential animation and smooth scrolling reduced to near zero", "purpose": "Respect prefers-reduced-motion." },
-      { "name": "signin-network", "value": "16s path loop; 3.2s node pulse", "purpose": "Welcome screen identity motion only." }
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(.2,.7,.2,1)",
+        "purpose": "Shared settling curve for UI state changes."
+      },
+      {
+        "name": "page-arrive",
+        "value": "340ms opacity and 7px vertical translation",
+        "purpose": "One-shot workspace page entrance."
+      },
+      {
+        "name": "micro-interaction",
+        "value": "150–220ms",
+        "purpose": "Control, hover, and focus transitions."
+      },
+      {
+        "name": "progress",
+        "value": "450ms transform",
+        "purpose": "Contribution progress updates."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "Nonessential animation and smooth scrolling reduced to near zero",
+        "purpose": "Respect prefers-reduced-motion."
+      },
+      {
+        "name": "signin-network",
+        "value": "16s path loop; 3.2s node pulse",
+        "purpose": "Welcome screen identity motion only."
+      }
     ],
     "breakpoints": [
-      { "name": "tablet", "value": "900px" },
-      { "name": "mobile", "value": "680px" }
+      {
+        "name": "tablet",
+        "value": "900px"
+      },
+      {
+        "name": "mobile",
+        "value": "680px"
+      }
     ]
   },
   "components": [
@@ -101,11 +286,11 @@
       "css": ".ds-nav-active { position: relative; display: flex; align-items: center; gap: 12px; min-height: 45px; padding: 0 14px; border-radius: 12px; background: #eef4ff; color: #1558b0; font: 700 14px/1.4 Manrope, sans-serif; text-decoration: none; } .ds-nav-active::before { content: \"\"; position: absolute; left: 0; width: 3px; height: 23px; border-radius: 0 4px 4px 0; background: #1a73e8; } .ds-nav-active:hover { background: #e4eeff; } .ds-nav-active:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }"
     },
     {
-      "name": "GDG Connected Contribution Mark",
+      "name": "GDG Four-Color Mark",
       "kind": "custom",
-      "description": "Four GDG-colored nodes join at a blue hub to represent connected question contribution.",
-      "html": "<svg class=\"ds-gdg-mark\" viewBox=\"0 0 40 40\" aria-hidden=\"true\"><rect class=\"ds-mark-plate\" x=\"1\" y=\"1\" width=\"38\" height=\"38\" rx=\"12\"/><g class=\"ds-mark-links\"><path class=\"ds-blue\" d=\"M20 20 11 11\"/><path class=\"ds-red\" d=\"m20 20 9-9\"/><path class=\"ds-green\" d=\"m20 20-9 9\"/><path class=\"ds-yellow\" d=\"m20 20 9 9\"/></g><circle class=\"ds-node ds-blue\" cx=\"11\" cy=\"11\" r=\"3.5\"/><circle class=\"ds-node ds-red\" cx=\"29\" cy=\"11\" r=\"3.5\"/><circle class=\"ds-node ds-green\" cx=\"11\" cy=\"29\" r=\"3.5\"/><circle class=\"ds-node ds-yellow\" cx=\"29\" cy=\"29\" r=\"3.5\"/><circle class=\"ds-hub\" cx=\"20\" cy=\"20\" r=\"5\"/></svg>",
-      "css": ".ds-gdg-mark { display: block; width: 36px; height: 36px; transform: rotate(-3deg); filter: drop-shadow(0 4px 7px rgb(31 55 86 / 16%)); transition: transform 220ms cubic-bezier(.2,.8,.2,1), filter 180ms ease; } .ds-mark-plate { fill: rgb(255 255 255 / 88%); stroke: #c9d5e5; stroke-width: 1; } .ds-mark-links { fill: none; stroke-width: 2.4; stroke-linecap: round; } .ds-blue { stroke: #4285f4; fill: #4285f4; } .ds-red { stroke: #ea4335; fill: #ea4335; } .ds-green { stroke: #34a853; fill: #34a853; } .ds-yellow { stroke: #fbbc04; fill: #fbbc04; } .ds-node { stroke: #fff; stroke-width: 1.5; } .ds-hub { fill: #1558b0; stroke: #fff; stroke-width: 2; } .ds-gdg-mark:hover { transform: rotate(0) scale(1.04); filter: drop-shadow(0 6px 10px rgb(31 55 86 / 21%)); }"
+      "description": "The provided four-color GDG mark is used across navigation, page headers, loading, and sign-in surfaces.",
+      "html": "<img class=\"brand-mark\" src=\"/icon.png\" alt=\"\" aria-hidden=\"true\" />",
+      "css": ".brand-mark, .topbar-mark { display: block; object-fit: contain; } .brand-mark { width: 36px; height: 36px; } .topbar-mark { width: 21px; height: 21px; }"
     }
   ],
   "narrative": {
@@ -118,9 +303,21 @@
       "Theme-aware surfaces with a persistent light/dark preference."
     ],
     "rules": [
-      { "name": "The Four-Color Accent Rule", "body": "Keep the four signature colors to marks and compact progress details; use blue for primary actions and explicit text for status meaning.", "section": "colors" },
-      { "name": "The Readable Body Rule", "body": "Keep general body copy at 16px and form labels at 14px; reserve smaller text for compact metadata and hints.", "section": "typography" },
-      { "name": "The Boundary-First Rule", "body": "Use surface tone and a quiet border to define work areas; reserve stronger lift for meaningful emphasis or interaction.", "section": "elevation" }
+      {
+        "name": "The Four-Color Accent Rule",
+        "body": "Keep the four signature colors to marks and compact progress details; use blue for primary actions and explicit text for status meaning.",
+        "section": "colors"
+      },
+      {
+        "name": "The Readable Body Rule",
+        "body": "Keep general body copy at 16px and form labels at 14px; reserve smaller text for compact metadata and hints.",
+        "section": "typography"
+      },
+      {
+        "name": "The Boundary-First Rule",
+        "body": "Use surface tone and a quiet border to define work areas; reserve stronger lift for meaningful emphasis or interaction.",
+        "section": "elevation"
+      }
     ],
     "dos": [
       "Do use the Google Developers/GDG identity through the implemented four-color mark and clear GDG wording; do not imply an unprovided official logo asset.",

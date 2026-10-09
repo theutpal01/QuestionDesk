@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, Eye, FileText, House, Image as ImageIcon, Layers3, LogOut, Monitor, Save, Settings2, ShieldCheck, Smartphone, Sparkles, UploadCloud, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, Eye, FileText, House, Image as ImageIcon, Layers3, LogOut, Save, Settings2, ShieldCheck, Sparkles, UploadCloud, X } from 'lucide-react';
 import { candidateQuestionSchema, questionContentSchema, questionDraftSchema, type CandidateImage, type CandidateQuestion, type QuestionContent, type UploadedImage } from '@gdg/shared';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { CodeHighlight } from '../components/CodeHighlight';
@@ -134,8 +134,7 @@ export function AuthoringPage() {
   const [showPrivate, setShowPrivate] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [previewSettingsOpen, setPreviewSettingsOpen] = useState(false);
-  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('mobile');
-  const [fullPreview, setFullPreview] = useState(false);
+  const [fitPreviewWidth, setFitPreviewWidth] = useState(true);
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' });
   const canBrowseApprovedBank = auth.status === 'signed_in' && auth.roles.some((role) => ['DOMAIN_LEAD', 'ADMIN', 'COMMUNITY_LEAD'].includes(role.role));
   const [memberPolicies, setMemberPolicies] = useState<MemberPolicy[]>([]);
@@ -317,6 +316,7 @@ export function AuthoringPage() {
   const importantRevisions = questionHistory?.revisions.filter((revision) => importantRevisionIds.has(revision.id)) ?? [];
   const visibleRevisions = importantRevisions.slice(0, showAllRevisions ? undefined : 3);
   const hasUploadingImage = Object.values(uploadStates).some((upload) => upload.status === 'uploading');
+  const questionReadOnly = Boolean(questionId && questionStatus !== 'DRAFT' && !questionStatus?.startsWith('CHANGES_REQUESTED_'));
 
   useEffect(() => {
     if (round !== 'r1' || !domainSlug) return;
@@ -365,6 +365,7 @@ export function AuthoringPage() {
   }
 
   function markDraftEdited() {
+    if (questionReadOnly) return;
     setHasUserEdited(true);
     setIsDirty(true);
     setSaveState((current) => current === 'saving' || current === 'submitting' ? current : 'idle');
@@ -402,7 +403,7 @@ export function AuthoringPage() {
 
   useEffect(() => {
     clearAutosaveTimer();
-    if (auth.status !== 'signed_in' || !draftReady || !hasUserEdited || !draftSnapshot || saveState === 'saving' || saveState === 'submitting' || Object.values(uploadStates).some((upload) => upload.status === 'uploading')) return;
+    if (questionReadOnly || auth.status !== 'signed_in' || !draftReady || !hasUserEdited || !draftSnapshot || saveState === 'saving' || saveState === 'submitting' || Object.values(uploadStates).some((upload) => upload.status === 'uploading')) return;
     if (draftSnapshot === lastSavedSnapshotRef.current || draftSnapshot === attemptedSnapshotRef.current) return;
     autosaveTimerRef.current = window.setTimeout(() => {
       attemptedSnapshotRef.current = draftSnapshot;
@@ -420,7 +421,7 @@ export function AuthoringPage() {
       });
     }, 1500);
     return clearAutosaveTimer;
-  }, [auth.status, draftReady, hasUserEdited, draftSnapshot, saveState, uploadStates]);
+  }, [auth.status, draftReady, hasUserEdited, draftSnapshot, saveState, uploadStates, questionReadOnly]);
 
   useEffect(() => {
     if (!isDirty) return;
@@ -433,6 +434,7 @@ export function AuthoringPage() {
   }, [isDirty]);
 
   async function saveDraft() {
+    if (questionReadOnly) return;
     clearAutosaveTimer();
     if (hasUploadingImage) { notifyError('Wait for image uploads to finish before saving.'); return; }
     let snapshot: string;
@@ -448,6 +450,7 @@ export function AuthoringPage() {
   }
 
   async function submitForReview() {
+    if (questionReadOnly) return;
     clearAutosaveTimer();
     if (hasUploadingImage) { notifyError('Wait for image uploads to finish before submitting.'); return; }
     let snapshot: string;
@@ -472,6 +475,7 @@ export function AuthoringPage() {
   }
 
   function confirmSubmitForReview() {
+    if (questionReadOnly) return;
     const questionLabel = title.trim() || 'Untitled question';
     if (window.confirm(`Submit “${questionLabel}” for lead review? Later edits will create a new draft and restart review.`)) {
       void submitForReview();
@@ -515,7 +519,7 @@ export function AuthoringPage() {
 
     <main className="main-area">
       <header className="topbar"><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>Question studio</strong></span><div className="topbar-right"><span className="saved-state" role="status" aria-live="polite"><span className={`save-dot ${saveState === 'saved' && !isDirty ? 'saved' : 'unsaved'}`} />{saveState === 'saving' ? 'Saving draft…' : saveState === 'submitting' ? 'Submitting…' : saveState === 'saved' && !isDirty ? 'Saved' : questionId ? `Revision ${questionVersion} · unsaved changes` : isDirty ? 'Unsaved changes' : 'New draft'}</span><ThemeToggle /><button className="icon-button" type="button" aria-label="Help" aria-expanded={helpOpen} aria-controls="authoring-help-panel" onClick={() => setHelpOpen((open) => !open)}><CircleHelp size={20} /></button></div>
-        {helpOpen && <section className="authoring-help" id="authoring-help-panel" role="region" aria-labelledby="authoring-help-title"><div className="help-heading"><strong id="authoring-help-title">Question studio help</strong><button className="icon-button" type="button" aria-label="Close help" onClick={() => setHelpOpen(false)}><X size={17} /></button></div><ul><li><strong>Candidate view:</strong> check how the question, choices, images, and code example will appear. Use Preview settings to compare desktop and mobile widths.</li><li><strong>Private review details:</strong> answer keys, explanations, and reviewer notes stay hidden from candidates.</li><li><strong>Save and submit:</strong> drafts autosave while you edit; submit when the question is ready for review.</li></ul></section>}
+        {helpOpen && <section className="authoring-help" id="authoring-help-panel" role="region" aria-labelledby="authoring-help-title"><div className="help-heading"><strong id="authoring-help-title">Question studio help</strong><button className="icon-button" type="button" aria-label="Close help" onClick={() => setHelpOpen(false)}><X size={17} /></button></div><ul><li><strong>Candidate view:</strong> check how the question, choices, images, and code example will appear. Use Preview settings to fit the preview to the available space or keep a comfortable reading width.</li><li><strong>Private review details:</strong> answer keys, explanations, and reviewer notes stay hidden from candidates.</li><li><strong>Save and submit:</strong> drafts autosave while you edit; submit when the question is ready for review.</li></ul></section>}
       </header>
       <div className="content-wrap">
         <div className="page-heading"><div><h1>Write a question</h1><p className="page-subtitle">Build for curious developers. See the candidate view as you go. Draft changes save automatically after a short pause.</p></div><span className={`status-chip ${(questionStatus ?? 'DRAFT').toLowerCase()}`}>{questionStatusLabel(questionStatus)}</span></div>
@@ -543,11 +547,12 @@ export function AuthoringPage() {
           <button type="button" aria-pressed={mobileTab === 'preview'} className={mobileTab === 'preview' ? 'selected' : ''} onClick={() => setMobileTab('preview')}><Eye size={18} /> Candidate view</button>
         </div>
 
-        <div className={`workbench${fullPreview ? ' preview-only' : ''}`}>
+        <div className="workbench">
           <section className={`editor-pane ${mobileTab === 'preview' ? 'mobile-hidden' : ''}`} aria-labelledby="editor-title" onChangeCapture={(event) => {
-            if ((event.target as HTMLInputElement).type !== 'file') markDraftEdited();
+            if (!questionReadOnly && (event.target as HTMLInputElement).type !== 'file') markDraftEdited();
           }}>
-            <div className="section-heading"><div><h2 id="editor-title">Question details</h2><p>Draft a question for the recruitment bank.</p></div></div>
+            <div className="section-heading"><div><h2 id="editor-title">Question details</h2><p>{questionReadOnly ? 'This question is read-only in its current status.' : 'Draft a question for the recruitment bank.'}</p></div></div>
+            <fieldset className="question-editor-fields" disabled={questionReadOnly}>
             <div className="field-row two-columns">
               <label className="field"><span>Round</span><select disabled={!scopeEditable} value={round} onChange={(event) => { const next = event.target.value as 'r0' | 'r1'; setRound(next); if (next === 'r0') setType('mcq'); }}><option value="r0">Round 0: General by main domain</option><option value="r1">Round 1: By subdomain</option></select></label>
               <label className="field"><span>Question type</span><select disabled={!scopeEditable} value={type} onChange={(event) => setType(event.target.value as typeof type)}><option value="mcq">Multiple choice</option>{round === 'r1' && <><option value="coding">Coding</option><option value="written">Written response</option></>}</select></label>
@@ -563,7 +568,7 @@ export function AuthoringPage() {
             {/* <p className="public-image-note"><ImageIcon size={15} /> ImgBB links are public. Upload only candidate-facing images, never answer keys or private review material.</p> */}
 
             {type === 'mcq' && <fieldset className="option-editor"><legend>Answer choices <span>(4 required · {answerMode === 'single' ? 'select one correct answer' : 'select all correct answers'})</span></legend><label className="field"><span>Answer mode</span><select value={answerMode} onChange={(event) => { const mode = event.target.value as 'single' | 'multiple'; markDraftEdited(); setAnswerMode(mode); if (mode === 'multiple' && correctOptions.length < 2) setCorrectOptions([...correctOptions, options.find((option) => !correctOptions.includes(option.id))?.id ?? options[1]!.id]); if (mode === 'single') setCorrectOptions([correctOptions[0] ?? correct]); }}><option value="single" disabled={!allowedMcqModes[round].includes('single')}>Single answer</option><option value="multiple" disabled={!allowedMcqModes[round].includes('multiple')}>Multiple answers</option></select></label>{options.map((option, index) => <div className="choice-editor" key={option.id}>
-              <div className="choice-row"><input className="choice-correct-input" type={answerMode === 'single' ? 'radio' : 'checkbox'} name="correct-answer" aria-label={`Mark choice ${index + 1} as correct`} checked={correctOptions.includes(option.id)} onChange={() => { markDraftEdited(); if (answerMode === 'single') { setCorrect(option.id); setCorrectOptions([option.id]); } else setCorrectOptions((current) => current.includes(option.id) ? current.filter((id) => id !== option.id) : [...current, option.id]); }} /><span className="choice-index">{String.fromCharCode(65 + index)}</span><input aria-label={`Choice ${String.fromCharCode(65 + index)} text`} value={option.text} onChange={(event) => updateOption(option.id, event.target.value)} placeholder="Answer text (or add an image)" /></div>
+              <div className="choice-row"><label className={`choice-index${correctOptions.includes(option.id) ? ' correct-choice' : ''}`}><input className="choice-correct-input" type="checkbox" name="correct-answer" aria-label={`Select choice ${index + 1} as correct`} checked={correctOptions.includes(option.id)} onChange={() => { markDraftEdited(); if (answerMode === 'single') { setCorrect(option.id); setCorrectOptions([option.id]); } else setCorrectOptions((current) => current.includes(option.id) ? current.filter((id) => id !== option.id) : [...current, option.id]); }} /><span>{correctOptions.includes(option.id) ? <Check size={14} strokeWidth={3} /> : String.fromCharCode(65 + index)}</span></label><input aria-label={`Choice ${String.fromCharCode(65 + index)} text`} value={option.text} onChange={(event) => updateOption(option.id, event.target.value)} placeholder="Answer text (or add an image)" /></div>
               <ImageUploadField label={`Add image to choice ${String.fromCharCode(65 + index)}`} image={option.image} uploadState={uploadStates[option.id]}
                 onUpload={(file) => uploadImage(file, option.id, (image) => setOptionImage(option.id, image))}
                 onAltTextChange={(altText) => setOptionImage(option.id, option.image ? { ...option.image, altText } : undefined)}
@@ -579,16 +584,17 @@ export function AuthoringPage() {
             {type === 'written' && <div className="private-review"><label className="field"><span>Reviewer rubric <small>Private</small></span><textarea value={rubric} onChange={(event) => setRubric(event.target.value)} rows={3} placeholder="What should a reviewer look for?" /></label></div>}
             <div className="field-row two-columns metadata-row"><label className="field"><span>Difficulty</span><select value={difficulty} onChange={(event) => setDifficulty(event.target.value)}><option>Easy</option><option>Medium</option><option>Hard</option></select></label><label className="field"><span>Estimated time</span><div className="number-control"><input type="number" min={1} value={duration} onChange={(event) => setDuration(Number(event.target.value) || 1)} /><span>sec</span></div></label></div>
             <div className="field-row two-columns metadata-row"><label className="field"><span>Topic tags <small>Internal</small></span><input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="Separate tags with commas" /></label><label className="field"><span>Source / attribution <small>Internal</small></span><input value={source} onChange={(event) => setSource(event.target.value)} placeholder="Reference, URL, or original" /></label></div>
+            </fieldset>
             <button type="button" className="private-toggle" aria-expanded={showPrivate} onClick={() => setShowPrivate((value) => !value)}><span><ShieldCheck size={18} /> Private review details</span><ChevronDown className={showPrivate ? 'rotate' : ''} size={18} /></button>
-            {showPrivate && <div className="private-review"><p className="private-note"><ShieldCheck size={16} /> Authorized reviewers only. Never shown in candidate view.</p>{type === 'mcq' && <label className="field"><span>Answer explanation <small>Private</small></span><textarea value={explanation} onChange={(event) => setExplanation(event.target.value)} rows={3} placeholder="Explain why the answer is correct." /></label>}{type === 'coding' && <label className="field"><span>Reference solution <small>Private</small></span><textarea value={referenceSolution} onChange={(event) => setReferenceSolution(event.target.value)} rows={4} placeholder="Optional solution for reviewers" /></label>}{type === 'coding' && <label className="field"><span>Reviewer rubric <small>Private</small></span><textarea value={rubric} onChange={(event) => setRubric(event.target.value)} rows={3} placeholder="What should a reviewer look for?" /></label>}</div>}
-            <div className="editor-actions"><button type="button" className="save-button" disabled={saveState === 'saving' || saveState === 'submitting' || hasUploadingImage} onClick={() => void saveDraft()}><Save size={18} /> {saveState === 'saving' ? 'Saving…' : 'Save draft'}</button><button type="button" className="submit-button" disabled={saveState === 'saving' || saveState === 'submitting' || hasUploadingImage} onClick={confirmSubmitForReview}>{saveState === 'submitting' ? 'Submitting…' : 'Submit for review'} <ArrowRight size={18} /></button></div>
+            {showPrivate && <div className="private-review"><p className="private-note"><ShieldCheck size={16} /> Authorized reviewers only. Never shown in candidate view.</p>{type === 'mcq' && <label className="field"><span>Answer explanation <small>Private</small></span><textarea disabled={questionReadOnly} value={explanation} onChange={(event) => setExplanation(event.target.value)} rows={3} placeholder="Explain why the answer is correct." /></label>}{type === 'coding' && <label className="field"><span>Reference solution <small>Private</small></span><textarea disabled={questionReadOnly} value={referenceSolution} onChange={(event) => setReferenceSolution(event.target.value)} rows={4} placeholder="Optional solution for reviewers" /></label>}{type === 'coding' && <label className="field"><span>Reviewer rubric <small>Private</small></span><textarea disabled={questionReadOnly} value={rubric} onChange={(event) => setRubric(event.target.value)} rows={3} placeholder="What should a reviewer look for?" /></label>}</div>}
+            {questionReadOnly ? <p className="question-readonly-note" role="status">Draft and submit actions are unavailable for this question.</p> : <div className="editor-actions"><button type="button" className="save-button" disabled={saveState === 'saving' || saveState === 'submitting' || hasUploadingImage} onClick={() => void saveDraft()}><Save size={18} /> {saveState === 'saving' ? 'Saving…' : 'Save draft'}</button><button type="button" className="submit-button" disabled={saveState === 'saving' || saveState === 'submitting' || hasUploadingImage} onClick={confirmSubmitForReview}>{saveState === 'submitting' ? 'Submitting…' : 'Submit for review'} <ArrowRight size={18} /></button></div>}
           </section>
 
           <section className={`preview-pane ${mobileTab === 'edit' ? 'mobile-hidden' : ''}`} aria-labelledby="preview-title">
-            <div className="preview-head"><div><div className="preview-titleline"><Eye size={18} /><h2 id="preview-title">Candidate view</h2></div><p>Live preview, {round === 'r0' ? 'Round 0' : 'Round 1'}</p></div><div className="preview-head-actions">{fullPreview && <button type="button" className="secondary-action compact" onClick={() => { setFullPreview(false); setMobileTab('edit'); }}>Return to editor</button>}<button type="button" className="preview-more" aria-label="Preview settings" aria-expanded={previewSettingsOpen} aria-controls="preview-settings-panel" onClick={() => setPreviewSettingsOpen((open) => !open)}><Settings2 size={19} /></button></div></div>
-            {previewSettingsOpen && <div className="preview-settings" id="preview-settings-panel"><strong>Preview device</strong><div role="group" aria-label="Candidate preview device"><button type="button" className={previewDevice === 'desktop' ? 'selected' : ''} aria-pressed={previewDevice === 'desktop'} onClick={() => { setPreviewDevice('desktop'); setFullPreview(true); setMobileTab('preview'); }}><Monitor size={15} /> Desktop</button><button type="button" className={previewDevice === 'mobile' ? 'selected' : ''} aria-pressed={previewDevice === 'mobile'} onClick={() => { setPreviewDevice('mobile'); setFullPreview(false); setMobileTab('preview'); }}><Smartphone size={15} /> Mobile</button></div><small>Mobile shows a phone-sized preview in the split view. Desktop opens full-screen.</small></div>}
+            <div className="preview-head"><div><div className="preview-titleline"><Eye size={18} /><h2 id="preview-title">Candidate view</h2></div><p>Live preview, {round === 'r0' ? 'Round 0' : 'Round 1'}</p></div><button type="button" className="preview-more" aria-label="Preview settings" aria-expanded={previewSettingsOpen} aria-controls="preview-settings-panel" onClick={() => setPreviewSettingsOpen((open) => !open)}><Settings2 size={19} /></button></div>
+            {previewSettingsOpen && <div className="preview-settings" id="preview-settings-panel"><strong>Preview width</strong><div role="group" aria-label="Candidate preview width"><button type="button" className={fitPreviewWidth ? 'selected' : ''} aria-pressed={fitPreviewWidth} onClick={() => setFitPreviewWidth((fit) => !fit)}>Fit width</button></div><small>{fitPreviewWidth ? 'The preview fills the available width.' : 'The preview uses a comfortable reading width.'}</small></div>}
             <div className="preview-notice"><Sparkles size={17} /><span>Just as a candidate will see it</span><span className="notice-check"><Check size={15} /></span></div>
-            <div className={`candidate-preview-viewport ${previewDevice}`}><CandidatePreview question={candidateQuestion} /></div>
+            <div className={`candidate-preview-viewport${fitPreviewWidth ? ' fit-width' : ''}`}><CandidatePreview question={candidateQuestion} /></div>
             <div className="privacy-footnote"><ShieldCheck size={17} /><span>Answer keys and reviewer notes are kept private.</span></div>
           </section>
         </div>

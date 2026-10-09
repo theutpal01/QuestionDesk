@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-09T00:00:00+05:30",
+  "title": "Design System: GDG Recruitment Workspace",
+  "extensions": {
+    "colorMeta": {
+      "canvas": { "role": "neutral", "displayName": "Warm Canvas", "canonical": "#fffdf8" },
+      "canvas-soft": { "role": "neutral", "displayName": "Soft Paper", "canonical": "#f7f4ed" },
+      "surface": { "role": "neutral", "displayName": "White Surface", "canonical": "#ffffff" },
+      "surface-raised": { "role": "neutral", "displayName": "Raised Surface", "canonical": "#ffffff" },
+      "surface-candidate": { "role": "secondary", "displayName": "Candidate Blue Surround", "canonical": "#eef4ff" },
+      "ink": { "role": "neutral", "displayName": "Graphite Ink", "canonical": "#202124" },
+      "ink-soft": { "role": "neutral", "displayName": "Soft Graphite", "canonical": "#454950" },
+      "muted": { "role": "neutral", "displayName": "Muted Gray", "canonical": "#626773" },
+      "line": { "role": "neutral", "displayName": "Warm Divider", "canonical": "#dedbd3" },
+      "line-strong": { "role": "neutral", "displayName": "Strong Divider", "canonical": "#c9c5bb" },
+      "primary": { "role": "primary", "displayName": "Developer Blue", "canonical": "#1a73e8" },
+      "primary-hover": { "role": "primary", "displayName": "Deep Developer Blue", "canonical": "#1558b0" },
+      "google-blue": { "role": "primary", "displayName": "Google Blue", "canonical": "#4285f4" },
+      "google-red": { "role": "secondary", "displayName": "Google Red", "canonical": "#ea4335" },
+      "google-yellow": { "role": "tertiary", "displayName": "Google Yellow", "canonical": "#fbbc04" },
+      "google-green": { "role": "secondary", "displayName": "Google Green", "canonical": "#34a853" },
+      "success": { "role": "secondary", "displayName": "Success Green", "canonical": "#188038" },
+      "warning": { "role": "tertiary", "displayName": "Warning Amber", "canonical": "#f9ab00" },
+      "error": { "role": "secondary", "displayName": "Error Red", "canonical": "#d93025" },
+      "dark-canvas": { "role": "neutral", "displayName": "Graphite Canvas", "canonical": "#17191c" },
+      "dark-canvas-soft": { "role": "neutral", "displayName": "Dark Soft Surface", "canonical": "#202328" },
+      "dark-surface": { "role": "neutral", "displayName": "Dark Surface", "canonical": "#22262b" },
+      "dark-surface-raised": { "role": "neutral", "displayName": "Dark Raised Surface", "canonical": "#292e34" },
+      "dark-surface-candidate": { "role": "secondary", "displayName": "Dark Candidate Surround", "canonical": "#202e43" },
+      "dark-ink": { "role": "neutral", "displayName": "Light Ink", "canonical": "#f1f3f4" },
+      "dark-ink-soft": { "role": "neutral", "displayName": "Dark Soft Ink", "canonical": "#d5d9de" },
+      "dark-muted": { "role": "neutral", "displayName": "Dark Muted Gray", "canonical": "#aab1ba" },
+      "dark-line": { "role": "neutral", "displayName": "Dark Divider", "canonical": "#3a4048" },
+      "dark-line-strong": { "role": "neutral", "displayName": "Dark Strong Divider", "canonical": "#555d67" },
+      "dark-primary": { "role": "primary", "displayName": "Dark Developer Blue", "canonical": "#8ab4f8" },
+      "dark-primary-hover": { "role": "primary", "displayName": "Dark Hover Blue", "canonical": "#aecbfa" }
+    },
+    "typographyMeta": {
+      "body": { "displayName": "Body", "purpose": "General interface and candidate-facing text." },
+      "label": { "displayName": "Label", "purpose": "Form labels and supporting controls." },
+      "title": { "displayName": "Page Title", "purpose": "Workspace and authoring page headings." },
+      "display": { "displayName": "Display", "purpose": "Sign-in story headline." },
+      "code": { "displayName": "Code", "purpose": "Candidate examples, inline code, and technical question content. Uses ui-monospace, SFMono-Regular, Menlo, monospace at 13px/1.55 for code blocks; inline code scales with surrounding text." }
+    },
+    "shadows": [
+      { "name": "shadow-soft", "value": "0 8px 26px rgb(45 43 36 / 6%)", "purpose": "Ambient separation for panels and low-elevation surfaces in light theme." },
+      { "name": "shadow-lift", "value": "0 14px 35px rgb(45 43 36 / 11%)", "purpose": "Hover emphasis and sign-in card in light theme." },
+      { "name": "shadow-soft-dark", "value": "0 8px 26px rgb(0 0 0 / 20%)", "purpose": "Ambient separation in dark theme." },
+      { "name": "shadow-lift-dark", "value": "0 14px 35px rgb(0 0 0 / 30%)", "purpose": "Raised emphasis in dark theme." }
+    ],
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(.2,.7,.2,1)", "purpose": "Shared settling curve for UI state changes." },
+      { "name": "page-arrive", "value": "340ms opacity and 7px vertical translation", "purpose": "One-shot workspace page entrance." },
+      { "name": "micro-interaction", "value": "150–220ms", "purpose": "Control, hover, and focus transitions." },
+      { "name": "progress", "value": "450ms transform", "purpose": "Contribution progress updates." },
+      { "name": "reduced-motion", "value": "Nonessential animation and smooth scrolling reduced to near zero", "purpose": "Respect prefers-reduced-motion." },
+      { "name": "signin-network", "value": "16s path loop; 3.2s node pulse", "purpose": "Welcome screen identity motion only." }
+    ],
+    "breakpoints": [
+      { "name": "tablet", "value": "900px" },
+      { "name": "mobile", "value": "680px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Blue action for submitting or continuing a workflow.",
+      "html": "<button class=\"ds-button-primary\">Submit for review</button>",
+      "css": ".ds-button-primary { min-height: 45px; padding: 0 14px; border: 1px solid #1a73e8; border-radius: 11px; background: #1a73e8; color: #fff; font: 650 14px/1.4 Roboto, Arial, sans-serif; cursor: pointer; transition: transform 160ms cubic-bezier(.2,.7,.2,1), background-color 180ms cubic-bezier(.2,.7,.2,1), box-shadow 180ms cubic-bezier(.2,.7,.2,1); } .ds-button-primary:hover { background: #1558b0; transform: translateY(-1px); box-shadow: 0 8px 26px rgb(45 43 36 / 6%); } .ds-button-primary:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; } .ds-button-primary:active { transform: translateY(0); }"
+    },
+    {
+      "name": "Secondary Action",
+      "kind": "button",
+      "description": "Quiet outlined action for saving or secondary choices.",
+      "html": "<button class=\"ds-button-secondary\">Save draft</button>",
+      "css": ".ds-button-secondary { min-height: 42px; padding: 0 14px; border: 1px solid #c9c5bb; border-radius: 10px; background: #fff; color: #454950; font: 650 14px/1.4 Roboto, Arial, sans-serif; cursor: pointer; transition: transform 160ms cubic-bezier(.2,.7,.2,1), box-shadow 180ms cubic-bezier(.2,.7,.2,1), background-color 180ms cubic-bezier(.2,.7,.2,1); } .ds-button-secondary:hover { transform: translateY(-1px); box-shadow: 0 8px 26px rgb(45 43 36 / 6%); } .ds-button-secondary:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; } .ds-button-secondary:active { transform: translateY(0); }"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Labeled field used throughout authoring and workspace forms.",
+      "html": "<label class=\"ds-field\"><span>Question title</span><input placeholder=\"A short working title\" /></label>",
+      "css": ".ds-field { display: grid; gap: 7px; color: #454950; font: 650 14px/1.4 Roboto, Arial, sans-serif; } .ds-field input { min-height: 46px; padding: 0 12px; border: 1px solid #c9c5bb; border-radius: 10px; background: #fff; color: #202124; font: 400 15px/1.5 Roboto, Arial, sans-serif; transition: border-color 150ms cubic-bezier(.2,.7,.2,1), box-shadow 150ms cubic-bezier(.2,.7,.2,1); } .ds-field input::placeholder { color: #626773; opacity: .82; } .ds-field input:hover { border-color: #9298a1; } .ds-field input:focus-visible { outline: 0; border-color: #1a73e8; box-shadow: 0 0 0 3px rgb(26 115 232 / 18%); }"
+    },
+    {
+      "name": "Candidate Question Sheet",
+      "kind": "card",
+      "description": "Candidate-safe rendered question inside the blue preview surround.",
+      "html": "<article class=\"ds-candidate-sheet\"><small>ROUND 0 · 30 SEC</small><h2>Question title</h2><p>Candidate-facing question text appears here.</p></article>",
+      "css": ".ds-candidate-sheet { position: relative; overflow: hidden; padding: 24px; border: 1px solid #dedbd3; border-radius: 17px; background: #fff; color: #202124; box-shadow: 0 10px 26px rgb(28 40 56 / 7%); font-family: Roboto, Arial, sans-serif; } .ds-candidate-sheet::before { content: \"\"; position: absolute; inset: 0 0 auto; height: 4px; background: linear-gradient(90deg, #4285f4 0 25%, #ea4335 25% 50%, #fbbc04 50% 75%, #34a853 75%); } .ds-candidate-sheet small { color: #626773; font-size: 14px; } .ds-candidate-sheet h2 { margin: 18px 0 12px; font-size: 24px; line-height: 1.3; } .ds-candidate-sheet p { color: #454950; font-size: 16px; line-height: 1.7; }"
+    },
+    {
+      "name": "Current Navigation Item",
+      "kind": "nav",
+      "description": "Pale blue active state with a narrow blue edge.",
+      "html": "<a class=\"ds-nav-active\" href=\"#\"><span aria-hidden=\"true\">▦</span> My workspace</a>",
+      "css": ".ds-nav-active { position: relative; display: flex; align-items: center; gap: 12px; min-height: 45px; padding: 0 14px; border-radius: 12px; background: #eef4ff; color: #1558b0; font: 700 14px/1.4 Roboto, Arial, sans-serif; text-decoration: none; } .ds-nav-active::before { content: \"\"; position: absolute; left: 0; width: 3px; height: 23px; border-radius: 0 4px 4px 0; background: #1a73e8; } .ds-nav-active:hover { background: #e4eeff; } .ds-nav-active:focus-visible { outline: 3px solid #1a73e8; outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Connected Contribution Studio",
+    "overview": "The workspace treats each question as a change set: contributors edit its source, reviewers inspect private guidance, and the candidate pane shows rendered proof. Warm paper, familiar type, and a small four-color identity make the focused GDG recruitment workspace welcoming and clear.",
+    "keyCharacteristics": [
+      "Editorial, content-first workspace with clear wayfinding.",
+      "Paired authoring and candidate evidence on wide screens.",
+      "Small four-color identity marks with blue as the primary action color.",
+      "Theme-aware surfaces with a persistent light/dark preference."
+    ],
+    "rules": [
+      { "name": "The Four-Color Accent Rule", "body": "Keep the four signature colors to marks and compact progress details; use blue for primary actions and explicit text for status meaning.", "section": "colors" },
+      { "name": "The Readable Body Rule", "body": "Keep general body copy at 16px and form labels at 14px; reserve smaller text for compact metadata and hints.", "section": "typography" },
+      { "name": "The Boundary-First Rule", "body": "Use surface tone and a quiet border to define work areas; reserve stronger lift for meaningful emphasis or interaction.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do use the Google Developers/GDG identity through the implemented four-color mark and clear GDG wording; do not imply an unprovided official logo asset.",
+      "Do keep editor and candidate preview paired on desktop and preserve the draft when switching mobile views.",
+      "Do give private review material its own labeled and tinted region, separate from candidate content.",
+      "Do retain distinct light and dark surface, text, border, and blue-action tokens.",
+      "Do use real application values for metrics, statuses, and progress."
+    ],
+    "donts": [
+      "Don't turn the four signature colors into a page-wide gradient or use color alone to communicate status.",
+      "Don't leak answer keys, explanations, reviewer notes, reference solutions, or hidden tests into candidate preview.",
+      "Don't execute code shown in a question.",
+      "Don't introduce fake metrics or static workflow state."
+    ]
+  }
+}

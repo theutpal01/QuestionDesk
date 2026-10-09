@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { approvedBankCsv, approvedBankXlsx, candidateQuestionSchema, parseMarkdown, questionDraftSchema, uploadedImageSchema } from '../dist/index.js';
+import { strFromU8, unzipSync } from 'fflate';
+
+const image = { url: 'https://i.ibb.co/example/question.png', altText: 'A sample diagram', mediaType: 'image/png', byteSize: 1024 };
+const base = { title: 'Queue order', prompt: 'Which item is removed first?', difficulty: 'MEDIUM', durationSeconds: 45, tags: ['queue'] };
+const choices = ['First in', 'Last in', 'Random', 'All at once'].map((text, index) => ({ id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, text }));
+
+test('uploaded images accept only the configured public ImgBB location and formats', () => {
+  assert.equal(uploadedImageSchema.safeParse(image).success, true);
+  assert.equal(uploadedImageSchema.safeParse({ ...image, url: 'https://example.com/a.png' }).success, false);
+  assert.equal(uploadedImageSchema.safeParse({ ...image, mediaType: 'image/svg+xml' }).success, false);
+  assert.equal(uploadedImageSchema.safeParse({ ...image, byteSize: 5 * 1024 * 1024 + 1 }).success, false);
+});
+
+test('single-answer and multi-answer MCQs require four choices and valid answer keys', () => {
+  const four = { ...base, type: 'mcq', answerMode: 'single', options: choices, correctOptionIds: [choices[0].id], explanation: 'FIFO order.' };
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', domainSlug: 'technical', content: four }).success, true);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', domainSlug: 'technical', content: { ...four, options: choices.slice(0, 3) } }).success, false);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', domainSlug: 'technical', content: { ...four, correctOptionIds: ['00000000-0000-4000-8000-000000000099'] } }).success, false);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', domainSlug: 'technical', content: { ...four, answerMode: 'multiple' } }).success, false);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', domainSlug: 'technical', content: { ...four, answerMode: 'multiple', correctOptionIds: [choices[0].id, choices[1].id] } }).success, true);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', domainSlug: 'technical', content: { ...four, answerMode: 'multiple', correctOptionIds: [choices[0].id, choices[0].id] } }).success, false);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', domainSlug: 'technical', content: { ...four, options: choices.map((choice, index) => index ? choice : { id: choice.id, text: '', image }) } }).success, true);
+});
+
+test('round and subdomain syntax constraints are enforced before server taxonomy validation', () => {
+  const coding = { ...base, type: 'coding', language: 'Python', constraints: '', sampleInput: '', sampleOutput: '', referenceSolution: '', rubric: '' };
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', content: coding }).success, false);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r1', content: coding }).success, false);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'python', content: coding }).success, true);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'workflow-topic', content: coding }).success, true);
+  assert.equal(questionDraftSchema.safeParse({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'bad_slug', content: coding }).success, false);
+  const mcq = { ...base, type: 'mcq', answerMode: 'single', options: choices, correctOptionIds: [choices[0].id], explanation: '' };
+  assert.equal(questionDraftSchema.safeParse({ round: 'r0', subdomainSlug: 'python', content: mcq }).success, false);
+});
+
+test('candidate projection discards answer keys and private evaluation fields', () => {
+  const privateFields = { ...base, type: 'mcq', answerMode: 'single', options: choices, correctOptionIds: [choices[0].id], explanation: 'Private explanation', reviewerNotes: 'Private note', referenceSolution: 'secret' };
+  const candidate = candidateQuestionSchema.parse({ ...privateFields, durationSeconds: 45 });
+  assert.equal('correctOptionId' in candidate, false);
+  assert.equal('explanation' in candidate, false);
+  assert.equal('reviewerNotes' in candidate, false);
+  assert.equal('referenceSolution' in candidate, false);
+});
+
+test('candidate Markdown renders common structure while keeping raw HTML inert and unsafe links unlinked', () => {
+  const blocks = parseMarkdown('## Queue order\n\nUse **FIFO** and `pop()` from [the docs](https://example.test).\n\n```python\nprint("safe")\n```\n\n<script>alert(1)</script> [bad](javascript:alert(1))');
+  assert.deepEqual(blocks.map((block) => block.type), ['heading', 'paragraph', 'code', 'paragraph']);
+  assert.equal(blocks[0].level, 2);
+  assert.ok(blocks[1].children.some((node) => node.type === 'strong'));
+  assert.ok(blocks[1].children.some((node) => node.type === 'code' && node.value === 'pop()'));
+  assert.ok(blocks[1].children.some((node) => node.type === 'link' && node.href === 'https://example.test/'));
+  assert.equal(blocks[2].language, 'python');
+  assert.equal(blocks[2].value, 'print("safe")');
+  const finalText = blocks[3].children.filter((node) => node.type === 'text').map((node) => node.value).join('');
+  assert.match(finalText, /<script>alert\(1\)<\/script>/);
+  assert.match(finalText, /\[bad\]\(javascript:alert\(1\)\)/);
+  assert.ok(!blocks[3].children.some((node) => node.type === 'link'));
+});
+
+test('approved-bank CSV and XLSX preserve Markdown and image links without exporting private fields or spreadsheet formulas', () => {
+  const candidate = candidateQuestionSchema.parse({
+    type: 'mcq', answerMode: 'single', title: '=HYPERLINK("https://attacker.test")', prompt: '## Exact Markdown\n- keep this formatting', durationSeconds: 45,
+    image: { url: image.url, altText: image.altText }, options: choices.map((choice, index) => index === 0 ? { ...choice, image: { url: image.url, altText: image.altText } } : choice),
+    correctOptionIds: [choices[0].id], explanation: 'Private explanation', reviewerNotes: 'Private note',
+  });
+  const csv = approvedBankCsv([{
+    id: '00000000-0000-4000-8000-000000000101', round: 'R0', category: 'TECHNICAL', subdomain: null,
+    difficulty: 'MEDIUM', tags: ['queue'], approvedAt: '2026-10-09T00:00:00.000Z', candidate,
+  }]);
+  assert.match(csv, /'=HYPERLINK/);
+  assert.match(csv, /## Exact Markdown\n- keep this formatting/);
+  assert.match(csv, /https:\/\/i\.ibb\.co\/example\/question\.png/);
+  assert.doesNotMatch(csv, /correctOptionId|Private explanation|Private note/);
+
+  const workbook = approvedBankXlsx([{
+    id: '00000000-0000-4000-8000-000000000101', round: 'R0', category: 'TECHNICAL', subdomain: null,
+    difficulty: 'MEDIUM', tags: ['queue'], approvedAt: '2026-10-09T00:00:00.000Z', candidate,
+  }]);
+  assert.deepEqual(Array.from(workbook.subarray(0, 2)), [0x50, 0x4b]);
+  const sheet = strFromU8(unzipSync(workbook)['xl/worksheets/sheet1.xml']);
+  assert.match(sheet, /\=HYPERLINK/);
+  assert.match(sheet, /## Exact Markdown\n- keep this formatting/);
+  assert.doesNotMatch(sheet, /<f[ >]|correctOptionId|Private explanation|Private note/);
+});

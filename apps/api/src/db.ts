@@ -1,4 +1,9 @@
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const localEnvPath = resolve(__dirname, '../../../.env');
+if (existsSync(localEnvPath) && typeof process.loadEnvFile === 'function') process.loadEnvFile(localEnvPath);
 
 const connectionString = process.env.DATABASE_URL;
 

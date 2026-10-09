@@ -1,18 +1,14 @@
 import express, { type ErrorRequestHandler } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
-import { existsSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const localEnvPath = fileURLToPath(new URL('../../../.env', import.meta.url));
-if (existsSync(localEnvPath)) process.loadEnvFile(localEnvPath);
-const { databasePool, isDatabaseConfigured } = await import('./db.js');
-const { default: authRouter, requireAuth, rateLimit } = await import('./auth.js');
-const { default: questionRouter } = await import('./questions.js');
-const { default: adminRouter } = await import('./admin.js');
-const { default: dashboardRouter } = await import('./dashboard.js');
-const { startSheetsSyncWorker } = await import('./sheets-worker.js');
-const { hasImageSignature, ImgBBRejectedError, uploadImageToImgBB } = await import('./image-upload.js');
+import { resolve } from 'node:path';
+import { databasePool, isDatabaseConfigured } from './db.js';
+import authRouter, { requireAuth, rateLimit } from './auth.js';
+import questionRouter from './questions.js';
+import adminRouter from './admin.js';
+import dashboardRouter from './dashboard.js';
+import { startSheetsSyncWorker } from './sheets-worker.js';
+import { hasImageSignature, ImgBBRejectedError, uploadImageToImgBB } from './image-upload.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
@@ -109,7 +105,7 @@ app.use(errors);
 export { app };
 export default app;
 
-const isStandaloneProcess = !process.env.VERCEL && process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+const isStandaloneProcess = !process.env.VERCEL && process.argv[1] !== undefined && resolve(process.argv[1]) === __filename;
 if (isStandaloneProcess) {
   const host = process.env.HOST ?? (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
   const server = app.listen(port, host, () => console.info(`API listening on ${host}:${port}`));

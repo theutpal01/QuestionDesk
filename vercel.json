@@ -4,7 +4,7 @@
     "api": {
       "root": "apps/api",
       "framework": "express",
-      "entrypoint": "src/server.ts",
+      "entrypoint": "vercel.cjs",
       "installCommand": "cd ../.. && npm ci",
       "buildCommand": "cd ../.. && npm run build --workspace @gdg/shared && npm run build --workspace @gdg/api"
     },

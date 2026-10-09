@@ -47,8 +47,7 @@ app.get('/api/v1/ready', async (_request, response) => {
     }
     response.json({ data: { process: 'up', database: 'up', schema: 'ready' } });
   } catch (error) {
-    console.error();
-    response.status(503).json({ data: { process: 'up', database: 'unavailable', 'API readiness database check failed:': error instanceof Error ? error.message : 'Unknown database error' } });
+    response.status(503).json({ data: { process: 'up', database: 'unavailable' } });
   }
 });
 

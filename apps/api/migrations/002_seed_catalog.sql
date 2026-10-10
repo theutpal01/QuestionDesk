@@ -44,8 +44,8 @@ WHERE d.slug = 'management'
 ON CONFLICT (domain_id, slug) DO NOTHING;
 
 INSERT INTO rounds (code, label, allowed_types) VALUES
-  ('R0', 'Round 0: General technical', ARRAY['MCQ']::question_type[]),
-  ('R1', 'Round 1: Technical', ARRAY['MCQ', 'CODING', 'WRITTEN']::question_type[])
+  ('R0', 'Round 0: General', ARRAY['MCQ']::question_type[]),
+  ('R1', 'Round 1: By subdomain', ARRAY['MCQ', 'CODING', 'WRITTEN']::question_type[])
 ON CONFLICT (code) DO NOTHING;
 
 -- Contribution policies are intentionally not seeded. Each one must explicitly

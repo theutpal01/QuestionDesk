@@ -29,7 +29,7 @@ const headers = [
   'question_id',
   'revision_id',
   'round',
-  'technical_subdomain',
+  'subdomain',
   'question_type',
   'title',
   'prompt_markdown',

@@ -332,7 +332,7 @@ export function AuthoringPage() {
   const [domains, setDomains] = useState<QuestionDomain[]>([]);
   const [domainSlug, setDomainSlug] = useState('');
   const [subdomain, setSubdomain] = useState('');
-  const [eligibleSubdomains, setTechnicalSubdomains] = useState<
+  const [eligibleSubdomains, setEligibleSubdomains] = useState<
     Array<{ slug: string; name: string; domain_slug: string }>
   >([]);
   const [type, setType] = useState<'mcq' | 'coding' | 'written'>('mcq');
@@ -452,7 +452,7 @@ export function AuthoringPage() {
             const taxonomyResult = (await taxonomyResponse.json()) as {
               data: Array<{ slug: string; name: string; domain_slug: string }>;
             };
-            setTechnicalSubdomains(taxonomyResult.data);
+            setEligibleSubdomains(taxonomyResult.data);
           })
           .catch(() => undefined);
         void fetch('/api/v1/questions/settings', { credentials: 'include' })
@@ -524,7 +524,7 @@ export function AuthoringPage() {
           setDomainSlug(detail.data.domainSlug);
           if (detail.data.subdomain) {
             setSubdomain(detail.data.subdomain);
-            setTechnicalSubdomains((current) =>
+            setEligibleSubdomains((current) =>
               current.some((item) => item.slug === detail.data.subdomain)
                 ? current
                 : [

@@ -1,5 +1,6 @@
 node_modules/
 graphify-out/
+.impeccable/hook.cache.json
 **/dist/
 coverage/
 package-lock.json

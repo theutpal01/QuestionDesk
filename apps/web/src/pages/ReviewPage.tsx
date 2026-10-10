@@ -340,7 +340,7 @@ export function ReviewPage() {
                   <strong>{item.title}</strong>
                   <span className="queue-author">
                     By {item.author.name} ·{' '}
-                    {item.subdomain ?? 'General technical'}
+                    {item.subdomain ?? 'General question'}
                   </span>
                   <span className="queue-time">
                     <Clock3 size={14} />

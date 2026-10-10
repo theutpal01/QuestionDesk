@@ -480,7 +480,7 @@ router.put('/rounds/:code', async (request, response) => {
       error: {
         code: 'INVALID_ROUND_SUBDOMAINS',
         message:
-          'Round 0 questions are general and cannot be assigned technical subdomains.',
+          'Round 0 questions are general and cannot be assigned subdomains.',
       },
     });
   }

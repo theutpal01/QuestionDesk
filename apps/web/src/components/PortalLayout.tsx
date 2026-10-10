@@ -26,6 +26,43 @@ export type PortalSession = {
   csrfToken: string;
 };
 
+const ROLE_NAMES: Record<string, string> = {
+  ADMIN: 'Administrator',
+  COMMUNITY_LEAD: 'Community lead',
+  DOMAIN_LEAD: 'Domain lead',
+  MEMBER: 'Member',
+};
+const ROLE_PRIORITY = ['ADMIN', 'COMMUNITY_LEAD', 'DOMAIN_LEAD', 'MEMBER'];
+
+export function ProfileRoleBadge({
+  roles,
+}: {
+  roles: readonly { role: string }[];
+}) {
+  const assignedRoles = new Set(roles.map(({ role }) => role));
+  const profileRoles = ROLE_PRIORITY.filter((role) => assignedRoles.has(role)).map(
+    (role) => ROLE_NAMES[role],
+  );
+  if (profileRoles.length === 0) profileRoles.push('Member');
+  const roleSummary = profileRoles.join(', ');
+
+  return (
+    <span
+      className="profile-role-list"
+      aria-label={`Assigned roles: ${roleSummary}`}
+    >
+      <span className="profile-role-chip" title={`Assigned roles: ${roleSummary}`}>
+        {profileRoles[0]}
+        {profileRoles.length > 1 && (
+          <span className="profile-role-count" aria-hidden="true">
+            +{profileRoles.length - 1}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
+
 export function usePortalSession() {
   const [session, setSession] = useState<PortalSession | null>(null);
   const [loading, setLoading] = useState(true);
@@ -177,7 +214,6 @@ export function PortalLayout({
   const isLead = session.roles.some((role) => role.role === 'DOMAIN_LEAD');
   const questionListLabel =
     isAdmin || isLead ? 'Question bank' : 'My questions';
-
   async function signOut() {
     if (signingOut) return;
 
@@ -304,17 +340,16 @@ export function PortalLayout({
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="user-chip">
+          <div
+            className="user-chip"
+            title={session.user.displayName}
+          >
             <span className="avatar">
               {session.user.displayName.slice(0, 1).toUpperCase()}
             </span>
             <span className="user-copy">
               <strong>{session.user.displayName}</strong>
-              <small>
-                {session.roles
-                  .map((role) => role.role.replace('_', ' '))
-                  .join(' · ') || 'Member'}
-              </small>
+              <ProfileRoleBadge roles={session.roles} />
             </span>
           </div>
           <button

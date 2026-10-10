@@ -2,18 +2,18 @@
 name: GDG Recruitment Workspace
 description: A focused editorial workspace for authoring, reviewing, and previewing recruitment questions.
 colors:
-  canvas: "#fffdf8"
-  canvas-soft: "#f7f4ed"
-  surface: "#ffffff"
-  surface-raised: "#ffffff"
-  surface-candidate: "#eef4ff"
+  canvas: "#eef3fa"
+  canvas-soft: "rgb(255 255 255 / 48%)"
+  surface: "rgb(255 255 255 / 62%)"
+  surface-raised: "rgb(255 255 255 / 82%)"
+  surface-candidate: "rgb(232 240 254 / 78%)"
   ink: "#202124"
-  ink-soft: "#454950"
-  muted: "#626773"
-  line: "#dedbd3"
-  line-strong: "#c9c5bb"
+  ink-soft: "#3c4043"
+  muted: "#5f6368"
+  line: "rgb(255 255 255 / 78%)"
+  line-strong: "rgb(95 99 104 / 24%)"
   primary: "#1a73e8"
-  primary-hover: "#1558b0"
+  primary-hover: "#185abc"
   google-blue: "#4285f4"
   google-red: "#ea4335"
   google-yellow: "#fbbc04"
@@ -21,36 +21,36 @@ colors:
   success: "#188038"
   warning: "#f9ab00"
   error: "#d93025"
-  dark-canvas: "#17191c"
-  dark-canvas-soft: "#202328"
-  dark-surface: "#22262b"
-  dark-surface-raised: "#292e34"
-  dark-surface-candidate: "#202e43"
-  dark-ink: "#f1f3f4"
-  dark-ink-soft: "#d5d9de"
-  dark-muted: "#aab1ba"
-  dark-line: "#3a4048"
-  dark-line-strong: "#555d67"
+  dark-canvas: "#111923"
+  dark-canvas-soft: "rgb(28 39 53 / 62%)"
+  dark-surface: "rgb(32 45 61 / 74%)"
+  dark-surface-raised: "rgb(36 51 69 / 90%)"
+  dark-surface-candidate: "rgb(31 57 87 / 82%)"
+  dark-ink: "#e3e3e3"
+  dark-ink-soft: "#e3e3e3"
+  dark-muted: "#bdc1c6"
+  dark-line: "rgb(188 210 239 / 14%)"
+  dark-line-strong: "rgb(188 210 239 / 25%)"
   dark-primary: "#8ab4f8"
   dark-primary-hover: "#aecbfa"
 typography:
   body:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Roboto, Arial, sans-serif"
     fontSize: "16px"
     fontWeight: 400
     lineHeight: 1.55
   label:
-    fontFamily: "Manrope, sans-serif"
+    fontFamily: "Roboto, Arial, sans-serif"
     fontSize: "14px"
     fontWeight: 650
     lineHeight: 1.4
   title:
-    fontFamily: "Bricolage Grotesque, Manrope, sans-serif"
+    fontFamily: "Roboto, Arial, sans-serif"
     fontSize: "clamp(28px, 3vw, 38px)"
     fontWeight: 650
     lineHeight: 1.15
   display:
-    fontFamily: "Bricolage Grotesque, Manrope, sans-serif"
+    fontFamily: "Roboto, Arial, sans-serif"
     fontSize: "clamp(40px, 6vw, 70px)"
     fontWeight: 650
     lineHeight: 1.04
@@ -59,9 +59,9 @@ typography:
     fontSize: "13px"
     lineHeight: 1.55
 rounded:
-  sm: "10px"
-  md: "16px"
-  lg: "24px"
+  sm: "6px"
+  md: "12px"
+  lg: "16px"
 spacing:
   1: "4px"
   2: "8px"
@@ -75,9 +75,9 @@ components:
     backgroundColor: "{colors.primary}"
     textColor: "#ffffff"
     typography: "{typography.label}"
-    rounded: "11px"
+    rounded: "20px"
     padding: "0 14px"
-    height: "45px"
+    height: "42px"
   input:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.ink}"
@@ -90,11 +90,11 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Connected Contribution Studio"**
+**Creative North Star: "Google Material for focused contribution"**
 
-The workspace treats each question as a change set: contributors edit its source, reviewers inspect private guidance, and the candidate pane shows the rendered proof. Its Google Developers and GDG identity comes through the four-color node mark and familiar blue interactions, while an editorial hierarchy keeps the work readable and focused.
+The workspace treats each question as a change set: contributors edit its source, reviewers inspect private guidance, and the candidate pane shows the rendered proof. Its Google Developers and GDG identity comes through the four-color node mark, Roboto typography, frosted glass surfaces, and familiar blue interactions.
 
-Warm paper and open spacing give the light theme a welcoming campus feel. The dark theme uses distinct graphite layers and softened blue interaction colors. Dashboard measures and workflow states stay tied to application data; visual treatment does not invent product state.
+Translucent cards, backdrop blur, soft color washes, and compact rounded controls create a luminous glass workspace in both themes. The dark theme uses layered charcoal glass and softened blue interaction colors. Dashboard measures and workflow states stay tied to application data; visual treatment does not invent product state.
 
 **Key Characteristics:**
 - Editorial, content-first workspace with clear wayfinding.
@@ -104,7 +104,7 @@ Warm paper and open spacing give the light theme a welcoming campus feel. The da
 
 ## Colors
 
-The palette pairs warm neutral canvases with readable graphite text and a clear blue action color; Google signature hues appear in compact identity and progress details.
+The palette pairs cool neutral canvases with readable graphite text and Google blue actions; red, yellow, and green carry brand and status accents. Glass panels remain translucent enough to show ambient color washes while preserving legible text and control boundaries.
 
 ### Primary
 - **Developer Blue** (`{colors.primary}`): Main actions, links, active navigation, and focus states. In dark mode use the lighter blue tokens for contrast.
@@ -114,11 +114,11 @@ The palette pairs warm neutral canvases with readable graphite text and a clear 
 - **Google Red** (`{colors.google-red}`), **Google Yellow** (`{colors.google-yellow}`), and **Google Green** (`{colors.google-green}`): Pair with blue in the GDG mark, progress stripe, and sign-in network. Status meaning is conveyed by labels as well as color.
 
 ### Neutral
-- **Warm Canvas** (`{colors.canvas}`) and **Soft Paper** (`{colors.canvas-soft}`): Main background and grouped secondary regions.
-- **White Surface** (`{colors.surface}`) and **Raised Surface** (`{colors.surface-raised}`): Work panels, candidate sheet, and controls.
+- **Canvas** (`{colors.canvas}`) and **Soft Gray** (`{colors.canvas-soft}`): Main background and grouped secondary regions.
+- **Glass Surface** (`{colors.surface}`) and **Raised Glass** (`{colors.surface-raised}`): Work panels, candidate sheet, and controls.
 - **Candidate Blue Surround** (`{colors.surface-candidate}`): Distinguishes the candidate preview area from the editor.
 - **Graphite Ink** (`{colors.ink}`), **Soft Graphite** (`{colors.ink-soft}`), and **Muted Gray** (`{colors.muted}`): Primary text, supporting text, and metadata.
-- **Warm Divider** (`{colors.line}`) and **Strong Divider** (`{colors.line-strong}`): Panel boundaries and control strokes.
+- **Divider** (`{colors.line}`) and **Strong Divider** (`{colors.line-strong}`): Panel boundaries and control strokes.
 
 Dark mode uses graphite canvas/surfaces, light text, a blue candidate surround, and softened action blue. The exact dark tokens are `dark-canvas`, `dark-canvas-soft`, `dark-surface`, `dark-surface-raised`, `dark-surface-candidate`, `dark-ink`, `dark-ink-soft`, `dark-muted`, `dark-line`, `dark-line-strong`, `dark-primary`, and `dark-primary-hover` in the frontmatter.
 
@@ -127,11 +127,13 @@ Dark mode uses graphite canvas/surfaces, light text, a blue candidate surround, 
 
 ## Typography
 
-**Display Font:** Bricolage Grotesque (Manrope, sans-serif fallback)  
-**Body Font:** Manrope (sans-serif fallback)  
-**Label/Mono Font:** Labels use Manrope; code uses `ui-monospace, SFMono-Regular, Menlo, monospace`.
+**Display Font:** Roboto (Arial, sans-serif fallback)
 
-**Character:** Bricolage Grotesque gives headings a distinctive, warm voice; Manrope keeps long-form questions, labels, and workflow scanning calm and legible. Hierarchy comes from size, weight, and line height.
+**Body Font:** Roboto (Arial, sans-serif fallback)
+
+**Label/Mono Font:** Labels use Roboto; code uses `ui-monospace, SFMono-Regular, Menlo, monospace`.
+
+**Character:** Roboto keeps headings, long-form questions, labels, and workflow scanning consistent with Google Material. Hierarchy comes from size, weight, and line height.
 
 ### Hierarchy
 - **Display** (650, `clamp(40px, 6vw, 70px)`, 1.04): Sign-in story headline.
@@ -151,11 +153,11 @@ Dashboard content uses grouped metric and workflow sections, with recent questio
 
 ## Elevation & Depth
 
-Depth is a hybrid of tonal layering, thin borders, and restrained shadows. Work surfaces remain distinct through background and border contrast; soft ambient shadows support metric panels, the candidate sheet, and the sign-in card. Hover may lift an interactive row or metric slightly. Dark mode deepens shadows while retaining the same surface hierarchy.
+Depth comes from translucent layers, thin bright borders, blurred backdrops, and broad ambient shadows. Work surfaces stay distinct through their fill strength and border contrast; hover may lift an interactive row or metric slightly. Dark mode uses deeper tinted glass, brighter edge highlights, and stronger shadows.
 
 ### Shadow Vocabulary
-- **Soft** (`0 8px 26px rgb(45 43 36 / 6%)` light): Ambient separation for panels and low-elevation surfaces.
-- **Lift** (`0 14px 35px rgb(45 43 36 / 11%)` light): Hover emphasis and the sign-in card. Dark values are separately tuned in CSS.
+- **Soft** (`0 12px 36px rgb(31 55 86 / 9%)` plus an inset highlight): Ambient separation for panels and low-elevation surfaces.
+- **Lift** (`0 22px 52px rgb(31 55 86 / 15%)` plus an inset highlight): Hover emphasis and featured panels. Dark values are separately tuned in CSS.
 
 ### Named Rules
 **The Boundary-First Rule.** Use surface tone and a quiet border to define work areas; reserve stronger lift for meaningful emphasis or interaction.

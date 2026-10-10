@@ -30,6 +30,7 @@ import { MarkdownContent } from '../components/MarkdownContent';
 import { CodeHighlight } from '../components/CodeHighlight';
 import {
   MobileSidebarToggle,
+  ProfileRoleBadge,
   SidebarCollapseControl,
   useMobileSidebar,
   useSidebarCollapse,
@@ -1386,11 +1387,7 @@ export function AuthoringPage() {
             </span>
             <span className="user-copy">
               <strong>{auth.user.displayName}</strong>
-              <small>
-                {auth.roles
-                  .map((role) => role.role.replace('_', ' '))
-                  .join(' · ') || 'Member'}
-              </small>
+              <ProfileRoleBadge roles={auth.roles} />
             </span>
           </div>
           <button

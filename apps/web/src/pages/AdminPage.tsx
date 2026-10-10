@@ -295,12 +295,6 @@ export function AdminPage() {
   const [allowedDomains, setAllowedDomains] = useState<string[]>([]);
   const [allowEmail, setAllowEmail] = useState('');
   const [bulkAllowEmails, setBulkAllowEmails] = useState('');
-  const [bulkMemberEmails, setBulkMemberEmails] = useState('');
-  const [bulkMemberScope, setBulkMemberScope] = useState<
-    'R0_GENERAL' | 'R1_SUBDOMAIN'
-  >('R0_GENERAL');
-  const [bulkMemberDomainId, setBulkMemberDomainId] = useState('');
-  const [bulkMemberSubdomainId, setBulkMemberSubdomainId] = useState('');
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [peopleSearch, setPeopleSearch] = useState('');
   const [peopleView, setPeopleView] = useState<'cards' | 'list'>('cards');
@@ -705,45 +699,6 @@ export function AdminPage() {
         caught instanceof Error
           ? caught.message
           : 'Could not save role assignments.',
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function bulkAssignMembership(event: FormEvent) {
-    event.preventDefault();
-    const emails = bulkMemberEmails
-      .split(/[\s,;]+/)
-      .map((email) => email.trim())
-      .filter(Boolean);
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      const result = await request<{ count: number }>(
-        '/users/memberships/bulk',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            emails,
-            scope: bulkMemberScope,
-            domainId: bulkMemberDomainId,
-            ...(bulkMemberScope === 'R1_SUBDOMAIN'
-              ? { subdomainId: bulkMemberSubdomainId }
-              : {}),
-          }),
-        },
-      );
-      setBulkMemberEmails('');
-      setNotice(
-        `Assigned the member scope to ${result.count} account${result.count === 1 ? '' : 's'}.`,
-      );
-      await loadTab('people');
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : 'Could not assign membership scopes.',
       );
     } finally {
       setBusy(false);
@@ -1195,9 +1150,6 @@ export function AdminPage() {
     (item) =>
       item.domain_enabled && item.subdomain_id && item.subdomain_enabled,
   );
-  const bulkMemberSubdomains = allSubdomains.filter(
-    (item) => item.domain_id === bulkMemberDomainId,
-  );
   const filteredPeople = users.filter((user) =>
     `${user.display_name} ${user.email} ${user.cohort_key ?? ''} ${user.roles.map((role) => role.role).join(' ')}`
       .toLowerCase()
@@ -1596,93 +1548,6 @@ export function AdminPage() {
                 <span>Scoped members</span>
               </div>
             </div>
-            <form
-              className="inline-form"
-              onSubmit={(event) => void bulkAssignMembership(event)}
-            >
-              <label className="field">
-                <span>Bulk assign member scope</span>
-                <textarea
-                  rows={3}
-                  value={bulkMemberEmails}
-                  onChange={(event) => setBulkMemberEmails(event.target.value)}
-                  placeholder={'person1@example.org\nperson2@example.org'}
-                />
-                <small>Use existing account emails, up to 500.</small>
-              </label>
-              <label className="field">
-                <span>Round</span>
-                <select
-                  value={bulkMemberScope}
-                  onChange={(event) =>
-                    setBulkMemberScope(
-                      event.target.value as 'R0_GENERAL' | 'R1_SUBDOMAIN',
-                    )
-                  }
-                >
-                  <option value="R0_GENERAL">Round 0 · domain</option>
-                  <option value="R1_SUBDOMAIN">Round 1 · subdomain</option>
-                </select>
-              </label>
-              <label className="field">
-                <span>Domain</span>
-                <select
-                  required
-                  value={bulkMemberDomainId}
-                  onChange={(event) => {
-                    setBulkMemberDomainId(event.target.value);
-                    setBulkMemberSubdomainId('');
-                  }}
-                >
-                  <option value="">Choose a domain</option>
-                  {domains
-                    .filter((domain) => domain.enabled)
-                    .map((domain) => (
-                      <option key={domain.id} value={domain.id}>
-                        {domain.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {bulkMemberScope === 'R1_SUBDOMAIN' && (
-                <label className="field">
-                  <span>Subdomain</span>
-                  <select
-                    required
-                    value={bulkMemberSubdomainId}
-                    onChange={(event) =>
-                      setBulkMemberSubdomainId(event.target.value)
-                    }
-                  >
-                    <option value="">Choose a subdomain</option>
-                    {bulkMemberSubdomains.map((item) => (
-                      <option
-                        key={item.subdomain_id}
-                        value={item.subdomain_id!}
-                      >
-                        {item.subdomain_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <p className="field-hint">
-                This replaces each member’s previous domain assignment. Round 1 also grants access to Round 0 questions in the selected domain.
-              </p>
-              <button
-                className="submit-button"
-                type="submit"
-                disabled={
-                  busy ||
-                  !bulkMemberEmails.trim() ||
-                  !bulkMemberDomainId ||
-                  (bulkMemberScope === 'R1_SUBDOMAIN' &&
-                    !bulkMemberSubdomainId)
-                }
-              >
-                Assign members
-              </button>
-            </form>
             <div className="people-toolbar">
               <label className="people-search">
                 <Search size={17} />

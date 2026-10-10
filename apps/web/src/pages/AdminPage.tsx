@@ -404,7 +404,14 @@ export function AdminPage() {
             request<RoundSetting[]>('/rounds'),
             request<TaxonomyRow[]>('/taxonomy'),
           ]);
-          setRoundSettings(rounds);
+          setRoundSettings(
+            rounds.map((round) => ({
+              ...round,
+              allowed_types: round.allowed_types.filter(
+                (type) => type !== 'CODING',
+              ),
+            })),
+          );
           setTaxonomy(catalog);
         } else if (current === 'policies') {
           const [items, catalog, rounds] = await Promise.all([
@@ -414,7 +421,14 @@ export function AdminPage() {
           ]);
           setPolicies(items);
           setTaxonomy(catalog);
-          setRoundSettings(rounds);
+          setRoundSettings(
+            rounds.map((round) => ({
+              ...round,
+              allowed_types: round.allowed_types.filter(
+                (type) => type !== 'CODING',
+              ),
+            })),
+          );
         } else if (current === 'sheets') {
           const [config, jobList] = await Promise.all([
             fetch('/api/v1/admin/integrations/sheets', {
@@ -1982,7 +1996,7 @@ export function AdminPage() {
                   </div>
                   <fieldset className="round-type-options">
                     <legend>Question formats in this round</legend>
-                    {(['MCQ', 'CODING', 'WRITTEN'] as const).map((type) => (
+                    {(['MCQ', 'WRITTEN'] as const).map((type) => (
                       <label key={type} className="checkbox-field">
                         <input
                           type="checkbox"
@@ -1998,11 +2012,7 @@ export function AdminPage() {
                             })
                           }
                         />
-                        {type === 'MCQ'
-                          ? 'Multiple choice'
-                          : type === 'CODING'
-                            ? 'Coding'
-                            : 'Written response'}
+                        {type === 'MCQ' ? 'Multiple choice' : 'Written response'}
                       </label>
                     ))}
                   </fieldset>

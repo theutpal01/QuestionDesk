@@ -608,7 +608,6 @@ export function QuestionBankPage() {
               >
                 <option value="">All types</option>
                 <option value="MCQ">MCQ</option>
-                <option value="CODING">Coding</option>
                 <option value="WRITTEN">Written</option>
               </select>
             </label>

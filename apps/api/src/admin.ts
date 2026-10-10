@@ -504,9 +504,9 @@ const roundSettingsSchema = z
   .object({
     enabled: z.boolean(),
     allowedTypes: z
-      .array(z.enum(['MCQ', 'CODING', 'WRITTEN']))
+      .array(z.enum(['MCQ', 'WRITTEN']))
       .min(1)
-      .max(3),
+      .max(2),
     mcqAnswerModes: z
       .array(z.enum(['single', 'multiple']))
       .min(1)

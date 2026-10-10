@@ -1704,10 +1704,12 @@ export function AuthoringPage() {
                     >
                       <option value="mcq">Multiple choice</option>
                       {round === 'r1' && (
-                        <>
-                          <option value="coding">Coding</option>
-                          <option value="written">Written response</option>
-                        </>
+                        <option value="written">Written response</option>
+                      )}
+                      {type === 'coding' && (
+                        <option value="coding" disabled>
+                          Coding (existing question)
+                        </option>
                       )}
                     </select>
                   </label>

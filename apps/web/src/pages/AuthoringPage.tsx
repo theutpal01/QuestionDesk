@@ -3,7 +3,7 @@ import { ArrowRight, Check, ChevronDown, CircleHelp, Clock3, Eye, FileText, Hous
 import { candidateQuestionSchema, questionContentSchema, questionDraftSchema, type CandidateImage, type CandidateQuestion, type QuestionContent, type UploadedImage } from '@gdg/shared';
 import { MarkdownContent } from '../components/MarkdownContent';
 import { CodeHighlight } from '../components/CodeHighlight';
-import { SidebarCollapseControl, useSidebarCollapse } from '../components/PortalLayout';
+import { MobileSidebarToggle, SidebarCollapseControl, useMobileSidebar, useSidebarCollapse } from '../components/PortalLayout';
 import { ThemeToggle } from '../components/ThemeToggle';
 import { GdgMark } from '../components/GdgMark';
 import { notifyError, notifySuccess, useToastMessage } from '../components/ToastNotifications';
@@ -102,6 +102,7 @@ function ImageUploadField({
 
 export function AuthoringPage() {
   const sidebar = useSidebarCollapse();
+  const mobileSidebar = useMobileSidebar();
   const [round, setRound] = useState<'r0' | 'r1'>('r0');
   const [domains, setDomains] = useState<QuestionDomain[]>([]);
   const [domainSlug, setDomainSlug] = useState('');
@@ -503,22 +504,23 @@ export function AuthoringPage() {
     </div>
   </main>;
 
-  return <div className={`app-shell${sidebar.collapsed ? ' sidebar-collapsed' : ''}`}>
+  return <div className={`app-shell${sidebar.collapsed ? ' sidebar-collapsed' : ''}${mobileSidebar.open ? ' mobile-nav-open' : ''}`}>
+    {mobileSidebar.open && <button className="mobile-nav-backdrop" type="button" aria-label="Close navigation menu" onClick={mobileSidebar.close} />}
     <aside id="main-sidebar" className="sidebar" aria-label="Main navigation">
       <div className="sidebar-header"><div className="brand"><GdgMark /><span className="brand-copy"><strong>Google Developers</strong><small>GDG Recruitment</small></span></div><SidebarCollapseControl collapsed={sidebar.collapsed} onToggle={sidebar.toggle} /></div>
       <div className="workspace-label">Recruitment 2026</div>
       <nav className="main-nav" aria-label="Platform sections">
-        <a className="nav-placeholder" href="/dashboard" aria-label="My workspace" title="My workspace"><House size={19} /><span>My workspace</span></a>
-        <a className="nav-placeholder" href="/bank" aria-label={canBrowseApprovedBank ? 'Question bank' : 'My questions'} title={canBrowseApprovedBank ? 'Question bank' : 'My questions'}><Layers3 size={19} /><span>{canBrowseApprovedBank ? 'Question bank' : 'My questions'}</span></a>
+        <a className="nav-placeholder" href="/dashboard" aria-label="My workspace" title="My workspace" onClick={mobileSidebar.close}><House size={19} /><span>My workspace</span></a>
+        <a className="nav-placeholder" href="/bank" aria-label={canBrowseApprovedBank ? 'Question bank' : 'My questions'} title={canBrowseApprovedBank ? 'Question bank' : 'My questions'} onClick={mobileSidebar.close}><Layers3 size={19} /><span>{canBrowseApprovedBank ? 'Question bank' : 'My questions'}</span></a>
         <div className="nav-active" aria-label="New question" aria-current="page" title="New question"><FileText size={19} /><span>New question</span></div>
-        {auth.roles.some((role) => role.role === 'DOMAIN_LEAD' || role.role === 'ADMIN') && <a className="nav-placeholder" href="/reviews" aria-label="Review queue" title="Review queue"><ShieldCheck size={19} /><span>Review queue</span></a>}
-        {auth.roles.some((role) => role.role === 'ADMIN') && <a className="nav-placeholder" href="/admin" aria-label="Admin console" title="Admin console"><Settings2 size={19} /><span>Admin console</span></a>}
+        {auth.roles.some((role) => role.role === 'DOMAIN_LEAD' || role.role === 'ADMIN') && <a className="nav-placeholder" href="/reviews" aria-label="Review queue" title="Review queue" onClick={mobileSidebar.close}><ShieldCheck size={19} /><span>Review queue</span></a>}
+        {auth.roles.some((role) => role.role === 'ADMIN') && <a className="nav-placeholder" href="/admin" aria-label="Admin console" title="Admin console" onClick={mobileSidebar.close}><Settings2 size={19} /><span>Admin console</span></a>}
       </nav>
       <div className="sidebar-bottom"><div className="user-chip"><span className="avatar">{auth.user.displayName.slice(0, 1).toUpperCase()}</span><span className="user-copy"><strong>{auth.user.displayName}</strong><small>{auth.roles.map((role) => role.role.replace('_', ' ')).join(' · ') || 'Member'}</small></span></div><button className="sign-out-button" type="button" title="Sign out" onClick={signOut}><LogOut size={16} /><span>Sign out</span></button></div>
     </aside>
 
     <main className="main-area">
-      <header className="topbar"><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>Question studio</strong></span><div className="topbar-right"><span className="saved-state" role="status" aria-live="polite"><span className={`save-dot ${saveState === 'saved' && !isDirty ? 'saved' : 'unsaved'}`} />{saveState === 'saving' ? 'Saving draft…' : saveState === 'submitting' ? 'Submitting…' : saveState === 'saved' && !isDirty ? 'Saved' : questionId ? `Revision ${questionVersion} · unsaved changes` : isDirty ? 'Unsaved changes' : 'New draft'}</span><ThemeToggle /><button className="icon-button" type="button" aria-label="Help" aria-expanded={helpOpen} aria-controls="authoring-help-panel" onClick={() => setHelpOpen((open) => !open)}><CircleHelp size={20} /></button></div>
+      <header className="topbar"><MobileSidebarToggle open={mobileSidebar.open} onToggle={mobileSidebar.toggle} /><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>Question studio</strong></span><div className="topbar-right"><span className="saved-state" role="status" aria-live="polite"><span className={`save-dot ${saveState === 'saved' && !isDirty ? 'saved' : 'unsaved'}`} />{saveState === 'saving' ? 'Saving draft…' : saveState === 'submitting' ? 'Submitting…' : saveState === 'saved' && !isDirty ? 'Saved' : questionId ? `Revision ${questionVersion} · unsaved changes` : isDirty ? 'Unsaved changes' : 'New draft'}</span><ThemeToggle /><button className="icon-button" type="button" aria-label="Help" aria-expanded={helpOpen} aria-controls="authoring-help-panel" onClick={() => setHelpOpen((open) => !open)}><CircleHelp size={20} /></button></div>
         {helpOpen && <section className="authoring-help" id="authoring-help-panel" role="region" aria-labelledby="authoring-help-title"><div className="help-heading"><strong id="authoring-help-title">Question studio help</strong><button className="icon-button" type="button" aria-label="Close help" onClick={() => setHelpOpen(false)}><X size={17} /></button></div><ul><li><strong>Candidate view:</strong> Fit width keeps the editor and preview side by side. Full width hides the editor and shows the candidate preview full screen.</li><li><strong>Private review details:</strong> answer keys, explanations, and reviewer notes stay hidden from candidates.</li><li><strong>Save and submit:</strong> drafts autosave while you edit; submit when the question is ready for review.</li></ul></section>}
       </header>
       <div className="content-wrap">

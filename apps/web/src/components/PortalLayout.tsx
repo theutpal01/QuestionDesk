@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, ChevronsLeft, FileText, House, Layers3, LogOut, ShieldCheck } from 'lucide-react';
+import { Check, ChevronsLeft, FileText, House, Layers3, LogOut, Menu, ShieldCheck, X } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 import { notifyError } from './ToastNotifications';
 import { GdgMark } from './GdgMark';
@@ -50,11 +50,31 @@ export function SidebarCollapseControl({ collapsed, onToggle }: { collapsed: boo
   </button>;
 }
 
+export function useMobileSidebar() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [open]);
+  return { open, close: () => setOpen(false), toggle: () => setOpen((value) => !value) };
+}
+
+export function MobileSidebarToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return <button className="mobile-menu-toggle" type="button" aria-label={open ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-sidebar" aria-expanded={open} onClick={onToggle}>
+    {open ? <X size={21} /> : <Menu size={21} />}
+  </button>;
+}
+
 export function PortalLayout({ session, active, children, title }: {
   session: PortalSession; active: 'dashboard' | 'write' | 'review' | 'bank' | 'admin'; title: string; children: ReactNode;
 }) {
   const [signingOut, setSigningOut] = useState(false);
   const sidebar = useSidebarCollapse();
+  const mobileSidebar = useMobileSidebar();
   const isAdmin = session.roles.some((role) => (role.role === 'ADMIN' || role.role === 'COMMUNITY_LEAD'));
   const isLead = session.roles.some((role) => role.role === 'DOMAIN_LEAD');
   const questionListLabel = isAdmin || isLead ? 'Question bank' : 'My questions';
@@ -70,16 +90,17 @@ export function PortalLayout({ session, active, children, title }: {
       setSigningOut(false);
     }
   }
-  return <div className={`app-shell${sidebar.collapsed ? ' sidebar-collapsed' : ''}`}>
+  return <div className={`app-shell${sidebar.collapsed ? ' sidebar-collapsed' : ''}${mobileSidebar.open ? ' mobile-nav-open' : ''}`}>
+    {mobileSidebar.open && <button className="mobile-nav-backdrop" type="button" aria-label="Close navigation menu" onClick={mobileSidebar.close} />}
     <aside id="main-sidebar" className="sidebar">
       <div className="sidebar-header"><a className="brand" href="/dashboard" title="My workspace"><GdgMark /><span className="brand-copy"><strong>Google Developers</strong><small>GDG Recruitment</small></span></a><SidebarCollapseControl collapsed={sidebar.collapsed} onToggle={sidebar.toggle} /></div>
       <div className="workspace-label">Recruitment 2026</div>
       <nav className="main-nav" aria-label="Platform sections">
-        <a className={active === 'dashboard' ? 'nav-active' : 'nav-placeholder'} aria-label="My workspace" aria-current={active === 'dashboard' ? 'page' : undefined} href="/dashboard" title="My workspace"><House size={19} /><span>My workspace</span></a>
-        <a className={active === 'bank' ? 'nav-active' : 'nav-placeholder'} aria-label={questionListLabel} aria-current={active === 'bank' ? 'page' : undefined} href="/bank" title={questionListLabel}><Layers3 size={19} /><span>{questionListLabel}</span></a>
-        <a className={active === 'write' ? 'nav-active' : 'nav-placeholder'} aria-label="New question" aria-current={active === 'write' ? 'page' : undefined} href="/questions/new" title="New question"><FileText size={19} /><span>New question</span></a>
-        {(isLead || isAdmin) && <a className={active === 'review' ? 'nav-active' : 'nav-placeholder'} aria-label="Review queue" aria-current={active === 'review' ? 'page' : undefined} href="/reviews" title="Review queue"><ShieldCheck size={19} /><span>Review queue</span></a>}
-        {isAdmin && <a className={active === 'admin' ? 'nav-active' : 'nav-placeholder'} aria-label="Admin console" aria-current={active === 'admin' ? 'page' : undefined} href="/admin" title="Admin console"><Check size={19} /><span>Admin console</span></a>}
+        <a className={active === 'dashboard' ? 'nav-active' : 'nav-placeholder'} aria-label="My workspace" aria-current={active === 'dashboard' ? 'page' : undefined} href="/dashboard" title="My workspace" onClick={mobileSidebar.close}><House size={19} /><span>My workspace</span></a>
+        <a className={active === 'bank' ? 'nav-active' : 'nav-placeholder'} aria-label={questionListLabel} aria-current={active === 'bank' ? 'page' : undefined} href="/bank" title={questionListLabel} onClick={mobileSidebar.close}><Layers3 size={19} /><span>{questionListLabel}</span></a>
+        <a className={active === 'write' ? 'nav-active' : 'nav-placeholder'} aria-label="New question" aria-current={active === 'write' ? 'page' : undefined} href="/questions/new" title="New question" onClick={mobileSidebar.close}><FileText size={19} /><span>New question</span></a>
+        {(isLead || isAdmin) && <a className={active === 'review' ? 'nav-active' : 'nav-placeholder'} aria-label="Review queue" aria-current={active === 'review' ? 'page' : undefined} href="/reviews" title="Review queue" onClick={mobileSidebar.close}><ShieldCheck size={19} /><span>Review queue</span></a>}
+        {isAdmin && <a className={active === 'admin' ? 'nav-active' : 'nav-placeholder'} aria-label="Admin console" aria-current={active === 'admin' ? 'page' : undefined} href="/admin" title="Admin console" onClick={mobileSidebar.close}><Check size={19} /><span>Admin console</span></a>}
       </nav>
       <div className="sidebar-bottom">
         <div className="user-chip"><span className="avatar">{session.user.displayName.slice(0, 1).toUpperCase()}</span><span className="user-copy"><strong>{session.user.displayName}</strong><small>{session.roles.map((role) => role.role.replace('_', ' ')).join(' · ') || 'Member'}</small></span></div>
@@ -87,7 +108,7 @@ export function PortalLayout({ session, active, children, title }: {
       </div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>{title}</strong></span><div className="topbar-right"><span>{session.user.email}</span><ThemeToggle /></div></header>
+      <header className="topbar"><MobileSidebarToggle open={mobileSidebar.open} onToggle={mobileSidebar.toggle} /><span className="back-link"><GdgMark compact /><span>GDG on Campus</span><span className="topbar-divider">/</span><strong>{title}</strong></span><div className="topbar-right"><span>{session.user.email}</span><ThemeToggle /></div></header>
       {children}
     </main>
   </div>;

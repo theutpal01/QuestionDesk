@@ -516,7 +516,12 @@ export function rateLimit(
         );
       }
       next();
-    } catch {
+    } catch (error) {
+      const databaseError = error as { code?: unknown; message?: unknown };
+      console.error('Rate limit storage query failed', {
+        code: databaseError.code,
+        message: databaseError.message,
+      });
       authError(
         response,
         503,

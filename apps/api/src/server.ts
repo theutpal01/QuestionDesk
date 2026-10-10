@@ -55,19 +55,25 @@ app.get('/api/v1/ready', async (_request, response) => {
       return;
     }
     const requiredMigrations = await databasePool!.query<{
+      rate_limits_applied: boolean;
       answer_modes_applied: boolean;
       domain_roles_applied: boolean;
       round_zero_domain_scope_applied: boolean;
+      all_domain_scopes_applied: boolean;
       draft_scope_edits_applied: boolean;
     }>(`SELECT
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '005_rate_limits') AS rate_limits_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '009_mcq_answer_modes') AS answer_modes_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '010_domain_roles_and_catalog') AS domain_roles_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '011_round_zero_domain_scope') AS round_zero_domain_scope_applied,
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '012_all_domain_question_scopes') AS all_domain_scopes_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '013_draft_scope_edits') AS draft_scope_edits_applied`);
     if (
+      !requiredMigrations.rows[0]?.rate_limits_applied ||
       !requiredMigrations.rows[0]?.answer_modes_applied ||
       !requiredMigrations.rows[0]?.domain_roles_applied ||
       !requiredMigrations.rows[0]?.round_zero_domain_scope_applied ||
+      !requiredMigrations.rows[0]?.all_domain_scopes_applied ||
       !requiredMigrations.rows[0]?.draft_scope_edits_applied
     ) {
       response.status(503).json({
@@ -200,7 +206,8 @@ export default app;
 const isStandaloneProcess =
   !process.env.VERCEL &&
   process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === __filename;
+  (resolve(process.argv[1]).replaceAll('\\', '/').endsWith('/src/server.ts') ||
+    resolve(process.argv[1]).replaceAll('\\', '/').endsWith('/dist/server.js'));
 if (isStandaloneProcess) {
   const host =
     process.env.HOST ??

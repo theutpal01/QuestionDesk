@@ -7,34 +7,24 @@ import {
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const localEnvPath = resolve(__dirname, '../../../.env');
-if (existsSync(localEnvPath) && typeof process.loadEnvFile === 'function')
+const localEnvPath = [
+  resolve(process.cwd(), '.env'),
+  resolve(process.cwd(), '../../.env'),
+].find(existsSync);
+if (localEnvPath && typeof process.loadEnvFile === 'function')
   process.loadEnvFile(localEnvPath);
 
 const connectionString = process.env.DATABASE_URL;
-const poolConnectionString = connectionString
-  ? withRemoteSsl(connectionString)
-  : undefined;
 
 export const databasePool = connectionString
   ? new Pool({
-      connectionString: poolConnectionString,
+      connectionString,
       max: 10,
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
       application_name: 'gdg-question-platform-api',
     })
   : null;
-
-function withRemoteSsl(connectionString: string): string {
-  const url = new URL(connectionString);
-  if (
-    !url.searchParams.has('sslmode') &&
-    !['localhost', '127.0.0.1', '::1'].includes(url.hostname)
-  )
-    url.searchParams.set('sslmode', 'require');
-  return url.toString();
-}
 
 export function isDatabaseConfigured(): boolean {
   return databasePool !== null;

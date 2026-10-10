@@ -13,7 +13,13 @@
       "framework": "vite",
       "installCommand": "cd ../.. && npm ci",
       "buildCommand": "cd ../.. && npm run build --workspace @gdg/shared && npm run build --workspace @gdg/web",
-      "outputDirectory": "dist"
+      "outputDirectory": "dist",
+      "rewrites": [
+        {
+          "source": "/(.*)",
+          "destination": "/index.html"
+        }
+      ]
     }
   },
   "rewrites": [
@@ -21,41 +27,6 @@
       "source": "/api/(.*)",
       "destination": {
         "service": "api"
-      }
-    },
-    {
-      "source": "/dashboard",
-      "destination": {
-        "service": "web",
-        "path": "/index.html"
-      }
-    },
-    {
-      "source": "/bank",
-      "destination": {
-        "service": "web",
-        "path": "/index.html"
-      }
-    },
-    {
-      "source": "/reviews",
-      "destination": {
-        "service": "web",
-        "path": "/index.html"
-      }
-    },
-    {
-      "source": "/admin",
-      "destination": {
-        "service": "web",
-        "path": "/index.html"
-      }
-    },
-    {
-      "source": "/questions/(.*)",
-      "destination": {
-        "service": "web",
-        "path": "/index.html"
       }
     },
     {

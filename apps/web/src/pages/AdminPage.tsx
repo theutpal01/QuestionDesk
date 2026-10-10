@@ -1666,6 +1666,9 @@ export function AdminPage() {
                   </select>
                 </label>
               )}
+              <p className="field-hint">
+                This replaces each member’s previous domain assignment. Round 1 also grants access to Round 0 questions in the selected domain.
+              </p>
               <button
                 className="submit-button"
                 type="submit"

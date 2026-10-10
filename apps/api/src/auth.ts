@@ -487,11 +487,16 @@ router.post('/me/membership', requireAuth, async (request, response) => {
       }
 
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [request.auth!.userId]);
-      await client.query(
-        `DELETE FROM role_assignments
-         WHERE user_id = $1 AND role = 'MEMBER' AND scope <> 'NONE'`,
+      const existingMembership = await client.query(
+        `SELECT 1 FROM role_assignments
+         WHERE user_id = $1 AND role = 'MEMBER' AND scope <> 'NONE'
+         LIMIT 1`,
         [request.auth!.userId],
       );
+      if (existingMembership.rowCount)
+        throw new MembershipSelectionError(
+          'Your domain assignment is already set. Contact an administrator to change it.',
+        );
       await client.query(
         `INSERT INTO role_assignments (user_id, role, scope, domain_id, created_by)
          VALUES ($1, 'MEMBER', 'R0_GENERAL', $2, $1)

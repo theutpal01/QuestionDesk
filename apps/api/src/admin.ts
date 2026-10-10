@@ -884,6 +884,8 @@ router.put('/users/:id/roles', async (request, response) => {
         'UPDATE users SET cohort_key = $1, updated_at = now() WHERE id = $2',
         [cohortKey, request.params.id],
       );
+      let memberDomainId: string | null = null;
+      let memberSubdomainId: string | null = null;
       for (const assignment of incoming) {
         if (assignment.role === 'MEMBER' && !('scope' in assignment)) {
           await client.query(
@@ -908,6 +910,13 @@ router.put('/users/:id/roles', async (request, response) => {
           );
           if (!domain.rows[0])
             throw new AdminFailure(422, 'INVALID_DOMAIN', 'Choose an enabled domain.');
+          if (memberDomainId && memberDomainId !== domain.rows[0].id)
+            throw new AdminFailure(
+              422,
+              'MEMBER_DOMAIN_CONFLICT',
+              'A member can only be assigned to one domain.',
+            );
+          memberDomainId = domain.rows[0].id;
           await client.query(
             `INSERT INTO role_assignments (user_id, role, scope, domain_id, created_by) VALUES ($1, 'MEMBER', 'R0_GENERAL', $2, $3)`,
             [request.params.id, domain.rows[0].id, request.auth!.userId],
@@ -923,6 +932,20 @@ router.put('/users/:id/roles', async (request, response) => {
           );
           if (!subdomain.rows[0])
             throw new AdminFailure(422, 'INVALID_SUBDOMAIN', 'Choose an enabled subdomain.');
+          if (memberDomainId && memberDomainId !== subdomain.rows[0].domain_id)
+            throw new AdminFailure(
+              422,
+              'MEMBER_DOMAIN_CONFLICT',
+              'A member can only be assigned to one domain.',
+            );
+          if (memberSubdomainId && memberSubdomainId !== subdomain.rows[0].id)
+            throw new AdminFailure(
+              422,
+              'MEMBER_SUBDOMAIN_CONFLICT',
+              'A member can only be assigned to one subdomain.',
+            );
+          memberDomainId = subdomain.rows[0].domain_id;
+          memberSubdomainId = subdomain.rows[0].id;
           await client.query(
             `INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by) VALUES ($1, 'MEMBER', 'R1_SUBDOMAIN', $2, $3, $4)`,
             [request.params.id, subdomain.rows[0].domain_id, subdomain.rows[0].id, request.auth!.userId],
@@ -1039,10 +1062,22 @@ router.post('/users/memberships/bulk', async (request, response) => {
         );
       for (const user of users.rows) {
         await client.query(
+          `DELETE FROM role_assignments
+           WHERE user_id = $1 AND role = 'MEMBER' AND scope <> 'NONE'`,
+          [user.id],
+        );
+        await client.query(
           `INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by)
            VALUES ($1, 'MEMBER', $2::review_scope, $3, $4, $5) ON CONFLICT DO NOTHING`,
-          [user.id, parsed.data.scope, domain.rows[0].id, subdomainId, request.auth!.userId],
+          [user.id, 'R0_GENERAL', domain.rows[0].id, null, request.auth!.userId],
         );
+        if (subdomainId) {
+          await client.query(
+            `INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by)
+             VALUES ($1, 'MEMBER', 'R1_SUBDOMAIN', $2, $3, $4)`,
+            [user.id, domain.rows[0].id, subdomainId, request.auth!.userId],
+          );
+        }
         await audit(
           client,
           request.auth!,

@@ -31,6 +31,7 @@ function canBrowseApprovedBank(auth: AuthContext): boolean {
 
 router.get('/domains', async (_request, response) => {
   try {
+    const auth = _request.auth!;
     const result = await query<{
       id: string;
       slug: string;
@@ -39,7 +40,18 @@ router.get('/domains', async (_request, response) => {
     }>(
       `SELECT id, slug, name, category FROM domains WHERE enabled ORDER BY sort_order, name`,
     );
-    response.json({ data: result.rows });
+    response.json({
+      data: result.rows.filter(
+        (domain) =>
+          catalogAccessIsUnrestricted(auth) ||
+          !hasAssignedQuestionScope(auth) ||
+          auth.roles.some(
+            (role) =>
+              ['MEMBER', 'DOMAIN_LEAD'].includes(role.role) &&
+              role.domainId === domain.id,
+          ),
+      ),
+    });
   } catch {
     sendError(
       response,
@@ -65,7 +77,7 @@ const reviewDecisionSchema = z
     },
   );
 
-router.get('/taxonomy', async (_request, response) => {
+router.get('/taxonomy', async (request, response) => {
   try {
     const result = await query<{
       id: string;
@@ -78,7 +90,19 @@ router.get('/taxonomy', async (_request, response) => {
     }>(`SELECT sd.id, sd.slug, sd.name, sd.domain_id, d.slug AS domain_slug, d.name AS domain_name, d.category FROM subdomains sd JOIN domains d ON d.id = sd.domain_id
       JOIN round_subdomains rs ON rs.subdomain_id = sd.id JOIN rounds rd ON rd.id = rs.round_id AND rd.code = 'R1' AND rd.enabled
       WHERE sd.enabled AND d.enabled ORDER BY d.sort_order, sd.sort_order, sd.name`);
-    response.json({ data: result.rows });
+    response.json({
+      data: result.rows.filter(
+        (subdomain) =>
+          catalogAccessIsUnrestricted(request.auth!) ||
+          !hasAssignedQuestionScope(request.auth!) ||
+          canAccessQuestionScope(
+            request.auth!,
+            'R1',
+            subdomain.domain_id,
+            subdomain.id,
+          ),
+      ),
+    });
   } catch {
     sendError(
       response,
@@ -131,10 +155,24 @@ router.get('/policies/me', async (request, response) => {
        WHERE p.enabled AND (
          p.scope_type = 'ROUND' OR
          (p.scope_type = 'COHORT' AND p.cohort_key = author.cohort_key) OR
-         (p.scope_type = 'DOMAIN' AND d.enabled) OR
-         (p.scope_type = 'SUBDOMAIN' AND sd.enabled AND d.enabled)
+         (p.scope_type = 'DOMAIN' AND d.enabled AND (
+           $2::boolean OR EXISTS (
+             SELECT 1 FROM role_assignments member_scope
+             WHERE member_scope.user_id = $1 AND member_scope.role IN ('MEMBER', 'DOMAIN_LEAD')
+               AND member_scope.domain_id = p.domain_id
+           )
+         )) OR
+         (p.scope_type = 'SUBDOMAIN' AND sd.enabled AND d.enabled AND (
+           $2::boolean OR EXISTS (
+             SELECT 1 FROM role_assignments member_scope
+             WHERE member_scope.user_id = $1 AND member_scope.role IN ('MEMBER', 'DOMAIN_LEAD')
+               AND member_scope.scope = 'R1_SUBDOMAIN'
+               AND member_scope.domain_id = p.domain_id
+               AND member_scope.subdomain_id = p.subdomain_id
+           )
+         ))
        ) ORDER BY rd.code, CASE p.scope_type WHEN 'SUBDOMAIN' THEN 1 WHEN 'COHORT' THEN 2 WHEN 'DOMAIN' THEN 3 ELSE 4 END`,
-      [request.auth!.userId],
+      [request.auth!.userId, isAdmin(request.auth!)],
     );
     const data = await Promise.all(
       policies.rows.map(async (policy) => {
@@ -210,7 +248,12 @@ router.get('/', async (request, response) => {
        JOIN domains d ON d.id = q.domain_id
        LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
        WHERE q.deleted_at IS NULL AND (
-         q.author_id = $1 OR $2::boolean OR EXISTS (
+         $2::boolean OR EXISTS (
+           SELECT 1 FROM role_assignments scope_role
+           WHERE scope_role.user_id = $1 AND scope_role.role IN ('MEMBER', 'DOMAIN_LEAD')
+             AND ((rd.code = 'R0' AND scope_role.scope = 'R0_GENERAL' AND scope_role.domain_id = q.domain_id)
+               OR (rd.code = 'R1' AND scope_role.scope = 'R1_SUBDOMAIN' AND scope_role.domain_id = q.domain_id AND scope_role.subdomain_id = q.subdomain_id))
+         ) OR EXISTS (
            SELECT 1 FROM review_assignments ra JOIN role_assignments role
              ON role.user_id = ra.reviewer_id AND role.role = 'DOMAIN_LEAD' AND role.scope = ra.scope
                AND ((ra.scope = 'R0_GENERAL' AND role.domain_id = q.domain_id) OR (ra.scope = 'R1_SUBDOMAIN' AND role.subdomain_id = ra.subdomain_id))
@@ -243,19 +286,6 @@ router.get('/', async (request, response) => {
 });
 
 router.post('/', async (request, response) => {
-  const hasScopedMembership = request.auth!.roles.some(
-    (role) => role.role === 'MEMBER' && role.scope !== 'NONE',
-  );
-  const hasPrivilegedRole = request.auth!.roles.some(
-    (role) => role.role !== 'MEMBER',
-  );
-  if (!hasScopedMembership && !hasPrivilegedRole)
-    return sendError(
-      response,
-      403,
-      'MEMBERSHIP_REQUIRED',
-      'Choose your domain and subdomain before creating questions.',
-    );
   const parsed = questionDraftSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   const draft = parsed.data;
@@ -282,6 +312,20 @@ router.post('/', async (request, response) => {
         draft.content.durationSeconds,
         true,
       );
+      if (
+        !canAccessQuestionScope(
+          request.auth!,
+          draft.round.toUpperCase() as 'R0' | 'R1',
+          scope.domainId,
+          scope.subdomainId,
+        )
+      )
+        throw new ApiFailure(
+          403,
+          'QUESTION_SCOPE_FORBIDDEN',
+          'You can only create questions in your assigned domain and subdomain.',
+        );
+
       if (
         draft.content.type === 'mcq' &&
         !scope.mcqAnswerModes.includes(draft.content.answerMode)
@@ -700,7 +744,7 @@ router.post('/:id/archive', async (request, response) => {
         !(await canLeadAdministerQuestion(
           client,
           request.auth!,
-          question.round,
+          question.round as 'R0' | 'R1',
           question.domain_id,
           question.subdomain_id,
         ))
@@ -747,8 +791,13 @@ router.delete('/:id', async (request, response) => {
         author_id: string;
         status: string;
         current_revision_id: string | null;
+        round: string;
+        domain_id: string;
+        subdomain_id: string | null;
       }>(
-        `SELECT id, author_id, status, current_revision_id FROM questions WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        `SELECT q.id, q.author_id, q.status, q.current_revision_id, q.domain_id, q.subdomain_id, rd.code AS round
+         FROM questions q JOIN rounds rd ON rd.id = q.round_id
+         WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
         [request.params.id],
       );
       const question = selected.rows[0];
@@ -759,6 +808,19 @@ router.delete('/:id', async (request, response) => {
           403,
           'QUESTION_DELETE_FORBIDDEN',
           'Only the question author can delete this draft.',
+        );
+      if (
+        !canAccessQuestionScope(
+          request.auth!,
+          question.round as 'R0' | 'R1',
+          question.domain_id,
+          question.subdomain_id,
+        )
+      )
+        throw new ApiFailure(
+          403,
+          'QUESTION_SCOPE_FORBIDDEN',
+          'You can only manage questions in your assigned domain and subdomain.',
         );
       if (question.status !== 'DRAFT')
         throw new ApiFailure(
@@ -935,6 +997,20 @@ router.patch('/:id', async (request, response) => {
         throw new ApiFailure(404, 'QUESTION_NOT_FOUND', 'Question not found.');
       }
       if (
+        !adminCorrection &&
+        !canAccessQuestionScope(
+          request.auth!,
+          question.round as 'R0' | 'R1',
+          question.domain_id,
+          question.subdomain_id,
+        )
+      )
+        throw new ApiFailure(
+          403,
+          'QUESTION_SCOPE_FORBIDDEN',
+          'You can only edit questions in your assigned domain and subdomain.',
+        );
+      if (
         question.author_id === request.auth!.userId &&
         !['DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN'].includes(
           question.status,
@@ -984,6 +1060,21 @@ router.patch('/:id', async (request, response) => {
             true,
           )
         : null;
+      if (
+        scope &&
+        !adminCorrection &&
+        !canAccessQuestionScope(
+          request.auth!,
+          draft.round.toUpperCase() as 'R0' | 'R1',
+          scope.domainId,
+          scope.subdomainId,
+        )
+      )
+        throw new ApiFailure(
+          403,
+          'QUESTION_SCOPE_FORBIDDEN',
+          'You can only move questions into your assigned domain and subdomain.',
+        );
       const roundRules = await client.query<{
         enabled: boolean;
         allowed_types: string[];
@@ -1115,6 +1206,20 @@ router.post('/:id/submit', async (request, response) => {
         (question.author_id !== request.auth!.userId && !adminCorrection)
       )
         throw new ApiFailure(404, 'QUESTION_NOT_FOUND', 'Question not found.');
+      if (
+        !adminCorrection &&
+        !canAccessQuestionScope(
+          request.auth!,
+          question.round as 'R0' | 'R1',
+          question.domain_id,
+          question.subdomain_id,
+        )
+      )
+        throw new ApiFailure(
+          403,
+          'QUESTION_SCOPE_FORBIDDEN',
+          'You can only submit questions in your assigned domain and subdomain.',
+        );
       if (question.version !== body.data.expectedVersion)
         throw new ApiFailure(
           409,
@@ -2028,6 +2133,7 @@ async function getReadableQuestion(
   version: number;
   domain_slug: string;
   domain_id: string;
+  subdomain_id: string | null;
   current_revision_id: string | null;
   published_revision_id: string | null;
   subdomain: string | null;
@@ -2049,6 +2155,7 @@ async function getReadableQuestion(
     version: number;
     domain_slug: string;
     domain_id: string;
+    subdomain_id: string | null;
     current_revision_id: string | null;
     published_revision_id: string | null;
     subdomain: string | null;
@@ -2060,7 +2167,7 @@ async function getReadableQuestion(
     tags: string[];
     edit_source: string;
   }>(
-    `SELECT q.id, q.author_id, rd.code AS round, q.type, q.status, q.version, q.domain_id, d.slug AS domain_slug, q.current_revision_id, q.published_revision_id,
+    `SELECT q.id, q.author_id, rd.code AS round, q.type, q.status, q.version, q.domain_id, q.subdomain_id, d.slug AS domain_slug, q.current_revision_id, q.published_revision_id,
        sd.slug AS subdomain, r.candidate_payload, r.private_payload, r.editor_payload,
        r.difficulty::text AS difficulty, r.duration_seconds, r.tags, r.edit_source
      FROM questions q JOIN rounds rd ON rd.id = q.round_id
@@ -2069,6 +2176,11 @@ async function getReadableQuestion(
      JOIN question_revisions r ON r.id = q.current_revision_id
      WHERE q.id = $1 AND q.deleted_at IS NULL AND (
        q.author_id = $2 OR $3::boolean OR EXISTS (
+         SELECT 1 FROM role_assignments scope_role
+         WHERE scope_role.user_id = $2 AND scope_role.role IN ('MEMBER', 'DOMAIN_LEAD')
+           AND ((rd.code = 'R0' AND scope_role.scope = 'R0_GENERAL' AND scope_role.domain_id = q.domain_id)
+             OR (rd.code = 'R1' AND scope_role.scope = 'R1_SUBDOMAIN' AND scope_role.domain_id = q.domain_id AND scope_role.subdomain_id = q.subdomain_id))
+       ) OR EXISTS (
          SELECT 1 FROM review_assignments x JOIN role_assignments ra
            ON ra.user_id = x.reviewer_id AND ra.role = 'DOMAIN_LEAD' AND ra.scope = x.scope
                AND ((x.scope = 'R0_GENERAL' AND ra.domain_id = q.domain_id) OR (x.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = x.subdomain_id))
@@ -2079,6 +2191,16 @@ async function getReadableQuestion(
   );
   const row = result.rows[0];
   if (!row) return null;
+  if (
+    row.author_id === auth.userId &&
+    !canAccessQuestionScope(
+      auth,
+      row.round as 'R0' | 'R1',
+      row.domain_id,
+      row.subdomain_id,
+    )
+  )
+    return null;
   if (
     questionContentSchema.safeParse(row.editor_payload).success ||
     !row.current_revision_id
@@ -2237,6 +2359,36 @@ function parseCandidate(value: unknown): CandidateQuestion {
 function isAdmin(auth: AuthContext): boolean {
   return auth.roles.some(
     (role) => role.role === 'ADMIN' || role.role === 'COMMUNITY_LEAD',
+  );
+}
+function catalogAccessIsUnrestricted(auth: AuthContext): boolean {
+  return isAdmin(auth);
+}
+function hasAssignedQuestionScope(auth: AuthContext): boolean {
+  return auth.roles.some(
+    (role) =>
+      ['MEMBER', 'DOMAIN_LEAD'].includes(role.role) &&
+      role.domainId !== null &&
+      ((role.scope === 'R0_GENERAL' && role.subdomainId === null) ||
+        (role.scope === 'R1_SUBDOMAIN' && role.subdomainId !== null)),
+  );
+}
+function canAccessQuestionScope(
+  auth: AuthContext,
+  round: 'R0' | 'R1',
+  domainId: string,
+  subdomainId: string | null,
+): boolean {
+  if (catalogAccessIsUnrestricted(auth)) return true;
+  const requiredScope = round === 'R0' ? 'R0_GENERAL' : 'R1_SUBDOMAIN';
+  return auth.roles.some(
+    (role) =>
+      ['MEMBER', 'DOMAIN_LEAD'].includes(role.role) &&
+      role.scope === requiredScope &&
+      role.domainId === domainId &&
+      (round === 'R0'
+        ? subdomainId === null
+        : role.subdomainId === subdomainId && subdomainId !== null),
   );
 }
 async function canLeadAdministerQuestion(

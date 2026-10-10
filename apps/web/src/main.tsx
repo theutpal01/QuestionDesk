@@ -5,6 +5,7 @@ import { ReviewPage } from './pages/ReviewPage';
 import { AdminPage } from './pages/AdminPage';
 import { QuestionBankPage } from './pages/QuestionBankPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { MembershipPage } from './pages/MembershipPage';
 import { PortalToaster } from './components/ToastNotifications';
 import './styles.css';
 
@@ -22,6 +23,8 @@ const page =
     <QuestionBankPage />
   ) : path === '/dashboard' ? (
     <DashboardPage />
+  ) : path === '/membership' ? (
+    <MembershipPage />
   ) : (
     <AuthoringPage />
   );

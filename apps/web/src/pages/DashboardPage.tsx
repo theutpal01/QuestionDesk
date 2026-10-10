@@ -36,6 +36,9 @@ type Policy = {
   domain_slug: string | null;
   subdomain_slug: string | null;
   submitted_count: number;
+  min_count: number;
+  recommended_count: number | null;
+  opens_at: string | null;
   deadline: string | null;
   timezone: string;
 };
@@ -44,6 +47,7 @@ export function DashboardPage() {
   const { session, loading, message } = usePortalSession();
   const [data, setData] = useState<DashboardData | null>(null);
   const [policies, setPolicies] = useState<Policy[]>([]);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [error, setError] = useState('');
   useToastMessage(error, () => setError(''), 'error');
   const [loadingData, setLoadingData] = useState(true);
@@ -81,6 +85,21 @@ export function DashboardPage() {
       )
       .finally(() => setLoadingData(false));
   }, [session]);
+
+  useEffect(() => {
+    const nextOpening = policies
+      .map((policy) => (policy.opens_at ? Date.parse(policy.opens_at) : null))
+      .filter((opensAt): opensAt is number =>
+        opensAt !== null && opensAt > currentTime,
+      )
+      .sort((left, right) => left - right)[0];
+    if (nextOpening === undefined) return;
+    const timer = window.setTimeout(
+      () => setCurrentTime(Date.now()),
+      Math.min(nextOpening - currentTime, 2_147_483_647),
+    );
+    return () => window.clearTimeout(timer);
+  }, [currentTime, policies]);
 
   if (loading || !session)
     return <PortalLoading loading={loading} message={message} />;
@@ -155,33 +174,74 @@ export function DashboardPage() {
             </div>
           ) : policies.length ? (
             <div className="dashboard-policy-grid">
-              {policies.map((policy, index) => (
-                <article
-                  key={`${policy.round}-${policy.scope_type}-${policy.domain_slug ?? policy.subdomain_slug ?? index}`}
-                  className="dashboard-policy"
-                >
-                  <div className="dashboard-policy-top">
-                    <strong>
-                      {policy.round === 'R0' ? 'Round 0' : 'Round 1'}
-                    </strong>
-                    <span>
-                      {policy.subdomain_slug ??
-                        policy.domain_slug ??
-                        policy.scope_type.toLowerCase()}
-                    </span>
-                  </div>
-                  <p>{policy.submitted_count} submitted</p>
-                  {policy.deadline && (
-                    <small className="dashboard-deadline">
-                      <Clock3 size={14} /> Deadline{' '}
-                      {new Date(policy.deadline).toLocaleString(undefined, {
-                        timeZone: policy.timezone,
-                      })}{' '}
-                      · {policy.timezone}
-                    </small>
-                  )}
-                </article>
-              ))}
+              {policies.map((policy, index) => {
+                const isOpen =
+                  !policy.opens_at ||
+                  Date.parse(policy.opens_at) <= currentTime;
+                const progress = Math.min(
+                  policy.min_count > 0
+                    ? (policy.submitted_count / policy.min_count) * 100
+                    : 0,
+                  100,
+                );
+                return (
+                  <article
+                    key={`${policy.round}-${policy.scope_type}-${policy.domain_slug ?? policy.subdomain_slug ?? index}`}
+                    className="dashboard-policy"
+                  >
+                    <div className="dashboard-policy-top">
+                      <strong>
+                        {policy.round === 'R0' ? 'Round 0' : 'Round 1'}
+                      </strong>
+                      <span>
+                        {policy.subdomain_slug ??
+                          policy.domain_slug ??
+                          policy.scope_type.toLowerCase()}
+                      </span>
+                    </div>
+                    {isOpen ? (
+                      <>
+                        <div
+                          className="progress-track"
+                          role="progressbar"
+                          aria-label={`Contribution progress toward the ${policy.min_count} question minimum`}
+                          aria-valuemin={0}
+                          aria-valuemax={policy.min_count}
+                          aria-valuenow={Math.min(
+                            policy.submitted_count,
+                            policy.min_count,
+                          )}
+                        >
+                          <span style={{ width: `${progress}%` }} />
+                        </div>
+                        <p>
+                          {policy.submitted_count} of {policy.min_count} minimum
+                          questions submitted
+                          {policy.recommended_count !== null &&
+                            ` · ${policy.recommended_count} recommended`}
+                        </p>
+                      </>
+                    ) : (
+                      <p>
+                        Opens{' '}
+                        {new Date(policy.opens_at ?? '').toLocaleString(
+                          undefined,
+                          { timeZone: policy.timezone },
+                        )}
+                      </p>
+                    )}
+                    {policy.deadline && (
+                      <small className="dashboard-deadline">
+                        <Clock3 size={14} /> Deadline{' '}
+                        {new Date(policy.deadline).toLocaleString(undefined, {
+                          timeZone: policy.timezone,
+                        })}{' '}
+                        · {policy.timezone}
+                      </small>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           ) : (
             <div className="dashboard-empty">

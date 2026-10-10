@@ -294,6 +294,13 @@ export function AdminPage() {
   const [allowlist, setAllowlist] = useState<AllowEntry[]>([]);
   const [allowedDomains, setAllowedDomains] = useState<string[]>([]);
   const [allowEmail, setAllowEmail] = useState('');
+  const [bulkAllowEmails, setBulkAllowEmails] = useState('');
+  const [bulkMemberEmails, setBulkMemberEmails] = useState('');
+  const [bulkMemberScope, setBulkMemberScope] = useState<
+    'R0_GENERAL' | 'R1_SUBDOMAIN'
+  >('R0_GENERAL');
+  const [bulkMemberDomainId, setBulkMemberDomainId] = useState('');
+  const [bulkMemberSubdomainId, setBulkMemberSubdomainId] = useState('');
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [peopleSearch, setPeopleSearch] = useState('');
   const [peopleView, setPeopleView] = useState<'cards' | 'list'>('cards');
@@ -494,6 +501,35 @@ export function AdminPage() {
       setBusy(false);
     }
   }
+  async function bulkApproveAllowlist(event: FormEvent) {
+    event.preventDefault();
+    const emails = bulkAllowEmails
+      .split(/[\s,;]+/)
+      .map((email) => email.trim())
+      .filter(Boolean);
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await request<{ count: number }>('/allowlist/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ emails }),
+      });
+      setBulkAllowEmails('');
+      setNotice(
+        `Approved ${result.count} account${result.count === 1 ? '' : 's'} for sign-in.`,
+      );
+      await loadTab('allowlist');
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not approve the accounts.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function toggleAllowlist(entry: AllowEntry) {
     setBusy(true);
     setError('');
@@ -630,10 +666,24 @@ export function AdminPage() {
           scope: 'R0_GENERAL',
           domainId: domain.id,
         });
+    for (const domain of domains.filter((item) => item.enabled))
+      if (data.get(`memberDomain:${domain.id}`) === 'on')
+        roles.push({
+          role: 'MEMBER',
+          scope: 'R0_GENERAL',
+          domainId: domain.id,
+        });
     for (const subdomain of allSubdomains)
       if (data.get(`subdomain:${subdomain.subdomain_id}`) === 'on')
         roles.push({
           role: 'DOMAIN_LEAD',
+          scope: 'R1_SUBDOMAIN',
+          subdomainId: subdomain.subdomain_id!,
+        });
+    for (const subdomain of allSubdomains)
+      if (data.get(`memberSubdomain:${subdomain.subdomain_id}`) === 'on')
+        roles.push({
+          role: 'MEMBER',
           scope: 'R1_SUBDOMAIN',
           subdomainId: subdomain.subdomain_id!,
         });
@@ -655,6 +705,45 @@ export function AdminPage() {
         caught instanceof Error
           ? caught.message
           : 'Could not save role assignments.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function bulkAssignMembership(event: FormEvent) {
+    event.preventDefault();
+    const emails = bulkMemberEmails
+      .split(/[\s,;]+/)
+      .map((email) => email.trim())
+      .filter(Boolean);
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await request<{ count: number }>(
+        '/users/memberships/bulk',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            emails,
+            scope: bulkMemberScope,
+            domainId: bulkMemberDomainId,
+            ...(bulkMemberScope === 'R1_SUBDOMAIN'
+              ? { subdomainId: bulkMemberSubdomainId }
+              : {}),
+          }),
+        },
+      );
+      setBulkMemberEmails('');
+      setNotice(
+        `Assigned the member scope to ${result.count} account${result.count === 1 ? '' : 's'}.`,
+      );
+      await loadTab('people');
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'Could not assign membership scopes.',
       );
     } finally {
       setBusy(false);
@@ -1106,6 +1195,9 @@ export function AdminPage() {
     (item) =>
       item.domain_enabled && item.subdomain_id && item.subdomain_enabled,
   );
+  const bulkMemberSubdomains = allSubdomains.filter(
+    (item) => item.domain_id === bulkMemberDomainId,
+  );
   const filteredPeople = users.filter((user) =>
     `${user.display_name} ${user.email} ${user.cohort_key ?? ''} ${user.roles.map((role) => role.role).join(' ')}`
       .toLowerCase()
@@ -1130,6 +1222,11 @@ export function AdminPage() {
     ).length,
     scoped: users.filter((user) =>
       user.roles.some((role) => role.role === 'DOMAIN_LEAD'),
+    ).length,
+    membersByScope: users.filter((user) =>
+      user.roles.some(
+        (role) => role.role === 'MEMBER' && role.scope !== 'NONE',
+      ),
     ).length,
   };
   const eligiblePolicySubdomains =
@@ -1382,7 +1479,7 @@ export function AdminPage() {
               )}
             </p>
             <form
-              className="inline-form"
+              className="inline-form" style={{maxWidth: "unset"}}
               onSubmit={(event) => void saveAllowlist(event)}
             >
               <label className="field">
@@ -1397,6 +1494,32 @@ export function AdminPage() {
               </label>
               <button className="submit-button" type="submit" disabled={busy}>
                 Add account
+              </button>
+            </form>
+            <form
+              className="inline-form" style={{maxWidth: "unset"}}
+              onSubmit={(event) => void bulkApproveAllowlist(event)}
+            >
+              <label className="field">
+                <span>Approve multiple accounts</span>
+                <textarea
+                  rows={4}
+                  value={bulkAllowEmails}
+                  onChange={(event) => setBulkAllowEmails(event.target.value)}
+                  placeholder={'person1@example.org\nperson2@example.org'}
+                  aria-describedby="bulk-allowlist-help"
+                />
+                <small id="bulk-allowlist-help">
+                  Paste up to 500 email addresses, separated by lines, commas,
+                  or semicolons.
+                </small>
+              </label>
+              <button
+                className="submit-button"
+                type="submit"
+                disabled={busy || !bulkAllowEmails.trim()}
+              >
+                Approve accounts
               </button>
             </form>
             <div className="table-wrap">
@@ -1468,7 +1591,95 @@ export function AdminPage() {
                 <strong>{peopleCounts.scoped}</strong>
                 <span>Domain Leads</span>
               </div>
+              <div>
+                <strong>{peopleCounts.membersByScope}</strong>
+                <span>Scoped members</span>
+              </div>
             </div>
+            <form
+              className="inline-form"
+              onSubmit={(event) => void bulkAssignMembership(event)}
+            >
+              <label className="field">
+                <span>Bulk assign member scope</span>
+                <textarea
+                  rows={3}
+                  value={bulkMemberEmails}
+                  onChange={(event) => setBulkMemberEmails(event.target.value)}
+                  placeholder={'person1@example.org\nperson2@example.org'}
+                />
+                <small>Use existing account emails, up to 500.</small>
+              </label>
+              <label className="field">
+                <span>Round</span>
+                <select
+                  value={bulkMemberScope}
+                  onChange={(event) =>
+                    setBulkMemberScope(
+                      event.target.value as 'R0_GENERAL' | 'R1_SUBDOMAIN',
+                    )
+                  }
+                >
+                  <option value="R0_GENERAL">Round 0 · domain</option>
+                  <option value="R1_SUBDOMAIN">Round 1 · subdomain</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Domain</span>
+                <select
+                  required
+                  value={bulkMemberDomainId}
+                  onChange={(event) => {
+                    setBulkMemberDomainId(event.target.value);
+                    setBulkMemberSubdomainId('');
+                  }}
+                >
+                  <option value="">Choose a domain</option>
+                  {domains
+                    .filter((domain) => domain.enabled)
+                    .map((domain) => (
+                      <option key={domain.id} value={domain.id}>
+                        {domain.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {bulkMemberScope === 'R1_SUBDOMAIN' && (
+                <label className="field">
+                  <span>Subdomain</span>
+                  <select
+                    required
+                    value={bulkMemberSubdomainId}
+                    onChange={(event) =>
+                      setBulkMemberSubdomainId(event.target.value)
+                    }
+                  >
+                    <option value="">Choose a subdomain</option>
+                    {bulkMemberSubdomains.map((item) => (
+                      <option
+                        key={item.subdomain_id}
+                        value={item.subdomain_id!}
+                      >
+                        {item.subdomain_name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <button
+                className="submit-button"
+                type="submit"
+                disabled={
+                  busy ||
+                  !bulkMemberEmails.trim() ||
+                  !bulkMemberDomainId ||
+                  (bulkMemberScope === 'R1_SUBDOMAIN' &&
+                    !bulkMemberSubdomainId)
+                }
+              >
+                Assign members
+              </button>
+            </form>
             <div className="people-toolbar">
               <label className="people-search">
                 <Search size={17} />
@@ -1547,6 +1758,10 @@ export function AdminPage() {
                           : (allSubdomains.find(
                               (item) => item.subdomain_id === role.subdomainId,
                             )?.subdomain_name ?? 'Round 1 lead')
+                        : role.role === 'MEMBER' && role.scope === 'R0_GENERAL'
+                          ? `Member · ${role.domainName ?? domains.find((item) => item.id === role.domainId)?.name ?? 'Domain'}`
+                          : role.role === 'MEMBER' && role.scope === 'R1_SUBDOMAIN'
+                            ? `Member · ${allSubdomains.find((item) => item.subdomain_id === role.subdomainId)?.subdomain_name ?? 'Subdomain'}`
                         : role.role === 'COMMUNITY_LEAD'
                           ? 'Community Lead'
                           : role.role === 'ADMIN'
@@ -1664,6 +1879,19 @@ export function AdminPage() {
                                   <legend>Round 0 · {domain.name}</legend>
                                   <label>
                                     <input
+                                      name={`memberDomain:${domain.id}`}
+                                      type="checkbox"
+                                      defaultChecked={user.roles.some(
+                                        (role) =>
+                                          role.role === 'MEMBER' &&
+                                          role.scope === 'R0_GENERAL' &&
+                                          role.domainId === domain.id,
+                                      )}
+                                    />{' '}
+                                    Member <small>Belongs to this domain</small>
+                                  </label>
+                                  <label>
+                                    <input
                                       name={`r0domain:${domain.id}`}
                                       type="checkbox"
                                       defaultChecked={user.roles.some(
@@ -1682,20 +1910,36 @@ export function AdminPage() {
                                     <legend>Round 1 · {domain.name}</legend>
                                     <div className="role-option-list">
                                       {domainSubdomains.map((item) => (
-                                        <label key={item.subdomain_id}>
-                                          <input
-                                            name={`subdomain:${item.subdomain_id}`}
-                                            type="checkbox"
-                                            defaultChecked={user.roles.some(
-                                              (role) =>
-                                                role.role === 'DOMAIN_LEAD' &&
-                                                role.scope === 'R1_SUBDOMAIN' &&
-                                                role.subdomainId ===
-                                                  item.subdomain_id,
-                                            )}
-                                          />{' '}
-                                          {item.subdomain_name}
-                                        </label>
+                                        <div key={item.subdomain_id}>
+                                          <label>
+                                            <input
+                                              name={`memberSubdomain:${item.subdomain_id}`}
+                                              type="checkbox"
+                                              defaultChecked={user.roles.some(
+                                                (role) =>
+                                                  role.role === 'MEMBER' &&
+                                                  role.scope === 'R1_SUBDOMAIN' &&
+                                                  role.subdomainId ===
+                                                    item.subdomain_id,
+                                              )}
+                                            />{' '}
+                                            Member · {item.subdomain_name}
+                                          </label>
+                                          <label>
+                                            <input
+                                              name={`subdomain:${item.subdomain_id}`}
+                                              type="checkbox"
+                                              defaultChecked={user.roles.some(
+                                                (role) =>
+                                                  role.role === 'DOMAIN_LEAD' &&
+                                                  role.scope === 'R1_SUBDOMAIN' &&
+                                                  role.subdomainId ===
+                                                    item.subdomain_id,
+                                              )}
+                                            />{' '}
+                                            Domain Lead
+                                          </label>
+                                        </div>
                                       ))}
                                     </div>
                                   </fieldset>

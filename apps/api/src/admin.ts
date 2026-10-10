@@ -262,6 +262,50 @@ router.post('/allowlist', async (request, response) => {
   }
 });
 
+router.post('/allowlist/bulk', async (request, response) => {
+  const parsed = z
+    .object({
+      emails: z
+        .array(z.string().trim().email().max(320))
+        .min(1)
+        .max(500),
+    })
+    .safeParse(request.body);
+  if (!parsed.success) return validationError(response, parsed.error);
+  const emails = [...new Set(parsed.data.emails.map((email) => email.toLowerCase()))];
+  try {
+    const approved = await inTransaction(async (client) => {
+      const saved = await client.query<{ email: string }>(
+        `INSERT INTO membership_allowlist (email, enabled, approved_by)
+         SELECT input.email, true, $2 FROM unnest($1::text[]) AS input(email)
+         ON CONFLICT (email) DO UPDATE
+           SET enabled = true, approved_by = EXCLUDED.approved_by
+         RETURNING email`,
+        [emails, request.auth!.userId],
+      );
+      for (const row of saved.rows) {
+        await audit(
+          client,
+          request.auth!,
+          'ALLOWLIST_ENABLED',
+          'ALLOWLIST',
+          null,
+          { email: row.email, bulk: true },
+        );
+      }
+      return saved.rows.map((row) => row.email);
+    });
+    response.status(201).json({ data: { approved, count: approved.length } });
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'ALLOWLIST_BULK_UPDATE_FAILED',
+        message: 'The account approvals could not be saved.',
+      },
+    });
+  }
+});
+
 router.patch('/allowlist/:email', async (request, response) => {
   const parsed = z.object({ enabled: z.boolean() }).safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
@@ -759,6 +803,16 @@ const roleAssignmentsSchema = z.object({
   roles: z
     .array(
       z.union([
+        z.object({
+          role: z.literal('MEMBER'),
+          scope: z.literal('R0_GENERAL'),
+          domainId: z.uuid(),
+        }),
+        z.object({
+          role: z.literal('MEMBER'),
+          scope: z.literal('R1_SUBDOMAIN'),
+          subdomainId: z.uuid(),
+        }),
         z.object({ role: z.literal('MEMBER') }),
         z.object({ role: z.enum(['ADMIN', 'COMMUNITY_LEAD']) }),
         z.object({
@@ -773,7 +827,7 @@ const roleAssignmentsSchema = z.object({
         }),
       ]),
     )
-    .max(20),
+    .max(200),
   cohortKey: z.string().trim().min(1).max(120).nullable().optional(),
 });
 
@@ -782,7 +836,9 @@ router.put('/users/:id/roles', async (request, response) => {
   if (!parsed.success) return validationError(response, parsed.error);
   if (!z.uuid().safeParse(request.params.id).success)
     return sendError(response, 404, 'USER_NOT_FOUND', 'User not found.');
-  const incoming = parsed.data.roles.some((item) => item.role === 'MEMBER')
+  const incoming = parsed.data.roles.some(
+    (item) => item.role === 'MEMBER' && !('scope' in item),
+  )
     ? parsed.data.roles
     : [{ role: 'MEMBER' as const }, ...parsed.data.roles];
   try {
@@ -829,14 +885,47 @@ router.put('/users/:id/roles', async (request, response) => {
         [cohortKey, request.params.id],
       );
       for (const assignment of incoming) {
-        if (
-          assignment.role === 'MEMBER' ||
-          assignment.role === 'ADMIN' ||
-          assignment.role === 'COMMUNITY_LEAD'
+        if (assignment.role === 'MEMBER' && !('scope' in assignment)) {
+          await client.query(
+            "INSERT INTO role_assignments (user_id, role, scope, created_by) VALUES ($1, $2::user_role, 'NONE', $3)",
+            [request.params.id, assignment.role, request.auth!.userId],
+          );
+        } else if (
+          (assignment.role === 'ADMIN' || assignment.role === 'COMMUNITY_LEAD')
         ) {
           await client.query(
             "INSERT INTO role_assignments (user_id, role, scope, created_by) VALUES ($1, $2::user_role, 'NONE', $3)",
             [request.params.id, assignment.role, request.auth!.userId],
+          );
+        } else if (
+          assignment.role === 'MEMBER' &&
+          'scope' in assignment &&
+          assignment.scope === 'R0_GENERAL'
+        ) {
+          const domain = await client.query<{ id: string }>(
+            'SELECT id FROM domains WHERE id = $1 AND enabled',
+            [assignment.domainId],
+          );
+          if (!domain.rows[0])
+            throw new AdminFailure(422, 'INVALID_DOMAIN', 'Choose an enabled domain.');
+          await client.query(
+            `INSERT INTO role_assignments (user_id, role, scope, domain_id, created_by) VALUES ($1, 'MEMBER', 'R0_GENERAL', $2, $3)`,
+            [request.params.id, domain.rows[0].id, request.auth!.userId],
+          );
+        } else if (
+          assignment.role === 'MEMBER' &&
+          'scope' in assignment &&
+          assignment.scope === 'R1_SUBDOMAIN'
+        ) {
+          const subdomain = await client.query<{ id: string; domain_id: string }>(
+            `SELECT sd.id, sd.domain_id FROM subdomains sd JOIN domains d ON d.id = sd.domain_id WHERE d.enabled AND sd.id = $1 AND sd.enabled`,
+            [assignment.subdomainId],
+          );
+          if (!subdomain.rows[0])
+            throw new AdminFailure(422, 'INVALID_SUBDOMAIN', 'Choose an enabled subdomain.');
+          await client.query(
+            `INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by) VALUES ($1, 'MEMBER', 'R1_SUBDOMAIN', $2, $3, $4)`,
+            [request.params.id, subdomain.rows[0].domain_id, subdomain.rows[0].id, request.auth!.userId],
           );
         } else if (
           assignment.role === 'DOMAIN_LEAD' &&
@@ -897,6 +986,77 @@ router.put('/users/:id/roles', async (request, response) => {
     response.json({ data: { userId: request.params.id, roles: result } });
   } catch (error) {
     sendAdminFailure(response, error, 'Role assignments could not be saved.');
+  }
+});
+
+router.post('/users/memberships/bulk', async (request, response) => {
+  const parsed = z
+    .object({
+      emails: z.array(z.string().trim().email().max(320)).min(1).max(500),
+      scope: z.enum(['R0_GENERAL', 'R1_SUBDOMAIN']),
+      domainId: z.uuid(),
+      subdomainId: z.uuid().optional(),
+    })
+    .refine(
+      (value) =>
+        value.scope === 'R0_GENERAL'
+          ? value.subdomainId === undefined
+          : value.subdomainId !== undefined,
+      { path: ['subdomainId'], message: 'Choose a subdomain for Round 1.' },
+    )
+    .safeParse(request.body);
+  if (!parsed.success) return validationError(response, parsed.error);
+  const emails = [...new Set(parsed.data.emails.map((email) => email.toLowerCase()))];
+  try {
+    const result = await inTransaction(async (client) => {
+      const domain = await client.query<{ id: string }>(
+        'SELECT id FROM domains WHERE id = $1 AND enabled',
+        [parsed.data.domainId],
+      );
+      if (!domain.rows[0])
+        throw new AdminFailure(422, 'INVALID_DOMAIN', 'Choose an enabled domain.');
+      let subdomainId: string | null = null;
+      if (parsed.data.scope === 'R1_SUBDOMAIN') {
+        const subdomain = await client.query<{ id: string }>(
+          `SELECT id FROM subdomains WHERE id = $1 AND domain_id = $2 AND enabled`,
+          [parsed.data.subdomainId, domain.rows[0].id],
+        );
+        if (!subdomain.rows[0])
+          throw new AdminFailure(422, 'INVALID_SUBDOMAIN', 'Choose an enabled subdomain in the selected domain.');
+        subdomainId = subdomain.rows[0].id;
+      }
+      const users = await client.query<{ id: string; email: string }>(
+        'SELECT id, email FROM users WHERE email_normalized = ANY($1::text[]) ORDER BY email_normalized',
+        [emails],
+      );
+      const foundEmails = new Set(users.rows.map((user) => user.email.toLowerCase()));
+      const missing = emails.filter((email) => !foundEmails.has(email));
+      if (missing.length)
+        throw new AdminFailure(
+          404,
+          'USERS_NOT_FOUND',
+          `No account exists for: ${missing.join(', ')}`,
+        );
+      for (const user of users.rows) {
+        await client.query(
+          `INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by)
+           VALUES ($1, 'MEMBER', $2::review_scope, $3, $4, $5) ON CONFLICT DO NOTHING`,
+          [user.id, parsed.data.scope, domain.rows[0].id, subdomainId, request.auth!.userId],
+        );
+        await audit(
+          client,
+          request.auth!,
+          'USER_MEMBERSHIP_ASSIGNED',
+          'USER',
+          user.id,
+          { role: 'MEMBER', scope: parsed.data.scope, domainId: domain.rows[0].id, subdomainId },
+        );
+      }
+      return users.rows.map((user) => user.email);
+    });
+    response.status(201).json({ data: { assigned: result, count: result.length } });
+  } catch (error) {
+    sendAdminFailure(response, error, 'Bulk member assignments could not be saved.');
   }
 });
 

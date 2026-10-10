@@ -25,8 +25,8 @@ INSERT INTO subdomains (domain_id, slug, name, sort_order)
 SELECT d.id, seed.slug, seed.name, seed.sort_order
 FROM domains d
 CROSS JOIN (VALUES
-  ('graphics-ui-ux', 'Graphics/UI/UX', 1),
-  ('video-editing', 'Video Editing', 2)
+  ('graphics-ui-ux', 'Graphics / UI/UX', 1),
+  ('video-editing', 'Video Editing / 3D', 2)
 ) AS seed(slug, name, sort_order)
 WHERE d.slug = 'design'
 ON CONFLICT (domain_id, slug) DO NOTHING;

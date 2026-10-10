@@ -32,11 +32,12 @@ function canBrowseApprovedBank(auth: AuthContext): boolean {
 router.get('/domains', async (_request, response) => {
   try {
     const result = await query<{
+      id: string;
       slug: string;
       name: string;
       category: string;
     }>(
-      `SELECT slug, name, category FROM domains WHERE enabled ORDER BY sort_order, name`,
+      `SELECT id, slug, name, category FROM domains WHERE enabled ORDER BY sort_order, name`,
     );
     response.json({ data: result.rows });
   } catch {
@@ -70,10 +71,11 @@ router.get('/taxonomy', async (_request, response) => {
       id: string;
       slug: string;
       name: string;
+      domain_id: string;
       domain_slug: string;
       domain_name: string;
       category: string;
-    }>(`SELECT sd.id, sd.slug, sd.name, d.slug AS domain_slug, d.name AS domain_name, d.category FROM subdomains sd JOIN domains d ON d.id = sd.domain_id
+    }>(`SELECT sd.id, sd.slug, sd.name, sd.domain_id, d.slug AS domain_slug, d.name AS domain_name, d.category FROM subdomains sd JOIN domains d ON d.id = sd.domain_id
       JOIN round_subdomains rs ON rs.subdomain_id = sd.id JOIN rounds rd ON rd.id = rs.round_id AND rd.code = 'R1' AND rd.enabled
       WHERE sd.enabled AND d.enabled ORDER BY d.sort_order, sd.sort_order, sd.name`);
     response.json({ data: result.rows });
@@ -241,6 +243,19 @@ router.get('/', async (request, response) => {
 });
 
 router.post('/', async (request, response) => {
+  const hasScopedMembership = request.auth!.roles.some(
+    (role) => role.role === 'MEMBER' && role.scope !== 'NONE',
+  );
+  const hasPrivilegedRole = request.auth!.roles.some(
+    (role) => role.role !== 'MEMBER',
+  );
+  if (!hasScopedMembership && !hasPrivilegedRole)
+    return sendError(
+      response,
+      403,
+      'MEMBERSHIP_REQUIRED',
+      'Choose your domain and subdomain before creating questions.',
+    );
   const parsed = questionDraftSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   const draft = parsed.data;

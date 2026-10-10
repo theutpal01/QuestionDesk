@@ -7,6 +7,7 @@ import {
   webcrypto,
 } from 'node:crypto';
 import { Router, type Request, type RequestHandler } from 'express';
+import { z } from 'zod';
 import { inTransaction, isDatabaseConfigured, query } from './db.js';
 
 type RoleAssignment = {
@@ -15,6 +16,7 @@ type RoleAssignment = {
   domainId: string | null;
   subdomainId: string | null;
 };
+class MembershipSelectionError extends Error {}
 export type AuthContext = {
   userId: string;
   email: string;
@@ -309,6 +311,18 @@ router.get(
           `INSERT INTO role_assignments (user_id, role, scope) VALUES ($1, 'MEMBER', 'NONE') ON CONFLICT DO NOTHING`,
           [userId],
         );
+        const membershipState = await client.query<{ needs_membership: boolean }>(
+          `SELECT
+             NOT EXISTS (
+               SELECT 1 FROM role_assignments
+               WHERE user_id = $1 AND role = 'MEMBER'
+                 AND scope IN ('R0_GENERAL', 'R1_SUBDOMAIN')
+             ) AND NOT EXISTS (
+               SELECT 1 FROM role_assignments
+               WHERE user_id = $1 AND role IN ('ADMIN', 'COMMUNITY_LEAD', 'DOMAIN_LEAD')
+             ) AS needs_membership`,
+          [userId],
+        );
         await client.query(
           `INSERT INTO auth_sessions (token_hash, csrf_token_hash, user_id, expires_at)
          VALUES ($1, $2, $3, now() + interval '8 hours')`,
@@ -319,16 +333,20 @@ router.get(
          VALUES ($1, 'AUTH_LOGIN', 'USER', $1, '{}'::jsonb)`,
           [userId],
         );
-        return { userId, email, displayName: claims.name?.trim() || email };
+        return {
+          userId,
+          email,
+          displayName: claims.name?.trim() || email,
+          needsMembership: membershipState.rows[0]?.needs_membership ?? false,
+        };
       });
 
       setCookie(response, sessionCookieName(), sessionToken, 8 * 60 * 60, true);
       setCookie(response, csrfCookieName(), csrfToken, 8 * 60 * 60, false);
       response.redirect(
         303,
-        new URL('/questions/new', config.webOrigin).toString(),
+        new URL(user.needsMembership ? '/membership' : '/questions/new', config.webOrigin).toString(),
       );
-      void user;
     } catch (error) {
       if (error instanceof AuthFailure)
         return authError(response, error.status, error.code, error.message);
@@ -432,6 +450,100 @@ router.get('/me', requireAuth, (request, response) => {
       csrfToken: readCookie(request, csrfCookieName()),
     },
   });
+});
+
+router.post('/me/membership', requireAuth, async (request, response) => {
+  const parsed = z
+    .object({ domainId: z.uuid(), subdomainId: z.uuid().nullable().optional() })
+    .safeParse(request.body);
+  if (!parsed.success)
+    return response.status(422).json({
+      error: { code: 'INVALID_MEMBERSHIP', message: 'Choose a valid domain and subdomain.' },
+    });
+
+  try {
+    await inTransaction(async (client) => {
+      const domain = await client.query<{ id: string }>(
+        'SELECT id FROM domains WHERE id = $1 AND enabled',
+        [parsed.data.domainId],
+      );
+      if (!domain.rows[0])
+        throw new MembershipSelectionError('Choose an enabled domain.');
+
+      let subdomainId: string | null = null;
+      if (parsed.data.subdomainId) {
+        const subdomain = await client.query<{ id: string }>(
+          `SELECT sd.id FROM subdomains sd
+           JOIN round_subdomains rs ON rs.subdomain_id = sd.id
+           JOIN rounds r ON r.id = rs.round_id AND r.code = 'R1' AND r.enabled
+           WHERE sd.id = $1 AND sd.domain_id = $2 AND sd.enabled`,
+          [parsed.data.subdomainId, domain.rows[0].id],
+        );
+        if (!subdomain.rows[0])
+          throw new MembershipSelectionError(
+            'Choose a subdomain belonging to the selected domain.',
+          );
+        subdomainId = subdomain.rows[0].id;
+      }
+
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [request.auth!.userId]);
+      await client.query(
+        `DELETE FROM role_assignments
+         WHERE user_id = $1 AND role = 'MEMBER' AND scope <> 'NONE'`,
+        [request.auth!.userId],
+      );
+      await client.query(
+        `INSERT INTO role_assignments (user_id, role, scope, domain_id, created_by)
+         VALUES ($1, 'MEMBER', 'R0_GENERAL', $2, $1)
+         ON CONFLICT DO NOTHING`,
+        [request.auth!.userId, domain.rows[0].id],
+      );
+      if (subdomainId) {
+        await client.query(
+          `INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by)
+           VALUES ($1, 'MEMBER', 'R1_SUBDOMAIN', $2, $3, $1)
+           ON CONFLICT DO NOTHING`,
+          [request.auth!.userId, domain.rows[0].id, subdomainId],
+        );
+      }
+      await client.query(
+        `INSERT INTO audit_events (actor_id, action, entity_type, entity_id, summary)
+         VALUES ($1, 'MEMBER_SCOPE_SELECTED', 'USER', $1, $2::jsonb)`,
+        [request.auth!.userId, JSON.stringify({ domainId: domain.rows[0].id, subdomainId })],
+      );
+    });
+    response.json({ data: { saved: true } });
+  } catch (error) {
+    const invalid = error instanceof MembershipSelectionError;
+    const databaseError =
+      error && typeof error === 'object'
+        ? (error as { code?: string; constraint?: string })
+        : undefined;
+    const schemaPending =
+      databaseError?.code === '23514' &&
+      databaseError.constraint === 'role_assignments_check';
+    if (!invalid) {
+      console.error('[auth] membership save failed', {
+        code: databaseError?.code,
+        constraint: databaseError?.constraint,
+      });
+    }
+    response.status(invalid ? 422 : 503).json({
+      error: {
+        code: invalid
+          ? 'INVALID_MEMBERSHIP'
+          : schemaPending
+            ? 'MEMBERSHIP_SCHEMA_PENDING'
+            : 'MEMBERSHIP_SAVE_FAILED',
+        message:
+          error instanceof MembershipSelectionError
+            ? error.message
+            : schemaPending
+              ? 'The membership database update has not been applied yet. Ask an administrator to run the database migrations, then try again.'
+              : 'Membership could not be saved. Try again.',
+      },
+    });
+  }
 });
 
 router.post('/logout', requireAuth, async (request, response) => {

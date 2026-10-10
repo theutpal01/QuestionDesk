@@ -40,6 +40,7 @@ import { GdgMark } from '../components/GdgMark';
 import {
   notifyError,
   notifySuccess,
+  userFacingErrorMessage,
   useToastMessage,
 } from '../components/ToastNotifications';
 import { FcGoogle } from 'react-icons/fc';
@@ -50,6 +51,78 @@ type UploadState = {
   progress: number;
   message?: string;
 };
+
+class DraftFieldValidationError extends Error {
+  constructor(readonly messages: string[]) {
+    super('Question details need attention.');
+  }
+}
+
+function describeQuestionField(path: string, message: string) {
+  const field = path.toLowerCase();
+  if (field === 'round') return 'Choose a question round.';
+  if (field === 'domainslug' || field.endsWith('.domainslug'))
+    return 'Choose a main domain.';
+  if (field === 'subdomainslug' || field.endsWith('.subdomainslug'))
+    return 'Choose a subdomain for Round 1.';
+  if (field.endsWith('.title'))
+    return message.toLowerCase().includes('too big') || message.toLowerCase().includes('240')
+      ? 'Keep the question title to 240 characters or fewer.'
+      : 'Enter a question title.';
+  if (field.endsWith('.prompt'))
+    return message.toLowerCase().includes('too big') || message.toLowerCase().includes('20000')
+      ? 'Keep the question prompt to 20,000 characters or fewer.'
+      : 'Write the question prompt.';
+  if (field.endsWith('.difficulty')) return 'Choose Easy, Medium, or Hard.';
+  if (field.endsWith('.durationseconds'))
+    return 'Set a question duration between 1 second and 24 hours.';
+  if (field.endsWith('.tags'))
+    return 'Use no more than 20 tags. Each tag can be up to 50 characters.';
+  if (field.includes('correctoptionids')) {
+    if (message.toLowerCase().includes('exactly one'))
+      return 'Choose exactly one correct answer for single-answer questions.';
+    if (message.toLowerCase().includes('at least two'))
+      return 'Choose at least two correct answers for multiple-answer questions.';
+    return 'Select the correct answer choice or choices.';
+  }
+  if (field.includes('.options'))
+    return 'Fill in all four answer choices with text or an image.';
+  if (field.endsWith('.answermode')) return 'Choose single or multiple answers.';
+  if (field.endsWith('.rubric')) return 'Add the grading rubric for this question.';
+  if (field.endsWith('.language')) return 'Enter a programming language.';
+  if (field.endsWith('.constraints')) return 'Add the coding question constraints.';
+  if (field.endsWith('.sampleinput')) return 'Add the sample input.';
+  if (field.endsWith('.sampleoutput')) return 'Add the sample output.';
+  if (field.includes('image') && field.includes('alttext'))
+    return 'Add a short description for the image.';
+  return 'Check this question detail and try again.';
+}
+
+function questionFieldMessages(error: unknown): string[] {
+  if (error instanceof DraftFieldValidationError) return error.messages;
+  if (!error || typeof error !== 'object') return [];
+  const record = error as {
+    issues?: Array<{ path?: Array<string | number>; message?: string }>;
+    fields?: Array<{ path?: string; message?: string }>;
+  };
+  const issues = record.issues?.map((issue) => ({
+    path: (issue.path ?? []).join('.'),
+    message: issue.message ?? '',
+  })) ?? record.fields?.map((field) => ({
+    path: field.path ?? '',
+    message: field.message ?? '',
+  }));
+  return [...new Set((issues ?? []).map((issue) => describeQuestionField(issue.path, issue.message)))];
+}
+
+function actionErrorMessage(error: unknown, fallback: string) {
+  const fieldMessages = questionFieldMessages(error);
+  if (fieldMessages.length) return fieldMessages.join(' ');
+  return userFacingErrorMessage(
+    error instanceof Error ? error.message : '',
+    fallback,
+  );
+}
 
 function createBlankOptions(): Option[] {
   return Array.from({ length: 4 }, () => ({
@@ -295,6 +368,11 @@ function ImageUploadField({
             Uploaded · draft autosaves shortly
           </span>
         )}
+        {uploadState?.status === 'error' && (
+          <p className="upload-error" role="alert">
+            {uploadState.message}
+          </p>
+        )}
         {image && (
           <button
             className="remove-image-button"
@@ -387,6 +465,8 @@ export function AuthoringPage() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   useToastMessage(historyError, () => setHistoryError(''), 'error');
+  const [fieldErrors, setFieldErrors] = useState<string[]>([]);
+  const [setupWarnings, setSetupWarnings] = useState<Record<string, string>>({});
   const [showAllRevisions, setShowAllRevisions] = useState(false);
   const [questionVersion, setQuestionVersion] = useState<number>(1);
   const [saveState, setSaveState] = useState<
@@ -421,6 +501,14 @@ export function AuthoringPage() {
             setFormMessage(
               'Google sign-in and the database must be configured before this portal can open.',
             );
+          else if (response.status === 403)
+            setFormMessage(
+              'This account does not have access to the Question Portal. Contact a portal administrator if you think this is a mistake.',
+            );
+          else if (response.status !== 401)
+            setFormMessage(
+              'The portal could not check your sign-in right now. Refresh the page and try again.',
+            );
           setAuth({ status: 'signed_out' });
           return;
         }
@@ -435,40 +523,55 @@ export function AuthoringPage() {
         setAuth({ status: 'signed_in', ...authData });
         void fetch('/api/v1/questions/domains', { credentials: 'include' })
           .then(async (domainsResponse) => {
-            if (!domainsResponse.ok) return;
+            if (!domainsResponse.ok) throw new Error('unavailable');
             const domainsResult = (await domainsResponse.json()) as {
-              data: QuestionDomain[];
+              data?: QuestionDomain[];
             };
-            setDomains(domainsResult.data);
-            if (domainsResult.data[0])
-              setDomainSlug(
-                (current) => current || domainsResult.data[0]!.slug,
-              );
+            const domainData = domainsResult.data;
+            if (!domainData) throw new Error('unavailable');
+            setDomains(domainData);
+            setSetupWarnings((current) => ({ ...current, domains: '' }));
+            if (domainData[0])
+              setDomainSlug((current) => current || domainData[0]!.slug);
           })
-          .catch(() => undefined);
+          .catch(() =>
+            setSetupWarnings((current) => ({
+              ...current,
+              domains: 'Question domains could not be loaded. Refresh this page before saving or submitting.',
+            })),
+          );
         void fetch('/api/v1/questions/taxonomy', { credentials: 'include' })
           .then(async (taxonomyResponse) => {
-            if (!taxonomyResponse.ok) return;
+            if (!taxonomyResponse.ok) throw new Error('unavailable');
             const taxonomyResult = (await taxonomyResponse.json()) as {
-              data: Array<{ slug: string; name: string; domain_slug: string }>;
+              data?: Array<{ slug: string; name: string; domain_slug: string }>;
             };
+            if (!taxonomyResult.data) throw new Error('unavailable');
             setEligibleSubdomains(taxonomyResult.data);
+            setSetupWarnings((current) => ({ ...current, taxonomy: '' }));
           })
-          .catch(() => undefined);
+          .catch(() =>
+            setSetupWarnings((current) => ({
+              ...current,
+              taxonomy: 'Round 1 subdomains could not be loaded. Refresh this page before choosing a Round 1 question.',
+            })),
+          );
         void fetch('/api/v1/questions/settings', { credentials: 'include' })
           .then(async (settingsResponse) => {
-            if (!settingsResponse.ok) return;
+            if (!settingsResponse.ok) throw new Error('unavailable');
             const settings = (await settingsResponse.json()) as {
-              data: Array<{
+              data?: Array<{
                 code: string;
                 allowed_types: string[];
                 mcq_answer_modes: Array<'single' | 'multiple'>;
               }>;
             };
+            const roundSettings = settings.data;
+            if (!roundSettings) throw new Error('unavailable');
             setAllowedQuestionTypes((current) => ({
               ...current,
               ...Object.fromEntries(
-                settings.data.map((item) => [
+                roundSettings.map((item) => [
                   item.code.toLowerCase(),
                   item.allowed_types,
                 ]),
@@ -477,23 +580,36 @@ export function AuthoringPage() {
             setAllowedMcqModes((current) => ({
               ...current,
               ...Object.fromEntries(
-                settings.data.map((item) => [
+                roundSettings.map((item) => [
                   item.code.toLowerCase(),
                   item.mcq_answer_modes,
                 ]),
               ),
             }));
+            setSetupWarnings((current) => ({ ...current, settings: '' }));
           })
-          .catch(() => undefined);
+          .catch(() =>
+            setSetupWarnings((current) => ({
+              ...current,
+              settings: 'Question type settings could not be loaded. Refresh this page before choosing a question type.',
+            })),
+          );
         void fetch('/api/v1/questions/policies/me', { credentials: 'include' })
           .then(async (policyResponse) => {
-            if (!policyResponse.ok) return;
+            if (!policyResponse.ok) throw new Error('unavailable');
             const policyResult = (await policyResponse.json()) as {
-              data: MemberPolicy[];
+              data?: MemberPolicy[];
             };
+            if (!policyResult.data) throw new Error('unavailable');
             setMemberPolicies(policyResult.data);
+            setSetupWarnings((current) => ({ ...current, policies: '' }));
           })
-          .catch(() => undefined);
+          .catch(() =>
+            setSetupWarnings((current) => ({
+              ...current,
+              policies: 'Submission dates and contribution requirements could not be loaded. Check with an administrator before submitting.',
+            })),
+          );
       } catch {
         setAuth({ status: 'signed_out' });
         notifyError(
@@ -581,9 +697,10 @@ export function AuthoringPage() {
         }
       } catch (error) {
         notifyError(
-          error instanceof Error
-            ? error.message
-            : 'Question could not be opened.',
+          actionErrorMessage(
+            error,
+            'This question could not be opened. Refresh the page or ask an administrator for help.',
+          ),
         );
       }
       setDraftReady(true);
@@ -750,24 +867,32 @@ export function AuthoringPage() {
           : { ...base, type };
     const parsed = candidateQuestionSchema.safeParse(payload);
     if (parsed.success) return parsed.data;
-    return candidateQuestionSchema.parse({
-      ...base,
-      type: 'mcq',
-      answerMode,
-      options: options.map(({ id, text, image }, index) => ({
-        id,
-        text: text || 'Answer choice',
-        ...(image
+    const safeOptions = options.map(({ id, text, image }, index) => ({
+      id,
+      text: text || 'Answer choice',
+      ...(image
+        ? {
+            image: {
+              ...image,
+              altText: image.altText.trim() || `Answer choice ${index + 1} image`,
+            },
+          }
+        : {}),
+    }));
+    const safePreview =
+      type === 'mcq'
+        ? { ...base, type, answerMode, options: safeOptions }
+        : type === 'coding'
           ? {
-              image: {
-                ...image,
-                altText:
-                  image.altText.trim() || `Answer choice ${index + 1} image`,
-              },
+              ...base,
+              type,
+              language: language || 'Python',
+              constraints,
+              sampleInput,
+              sampleOutput,
             }
-          : {}),
-      })),
-    });
+          : { ...base, type: 'written' as const };
+    return candidateQuestionSchema.parse(safePreview);
   }, [
     title,
     prompt,
@@ -906,12 +1031,15 @@ export function AuthoringPage() {
               rubric,
             }
           : { ...common, type, rubric };
-    return questionDraftSchema.parse({
+    const parsed = questionDraftSchema.safeParse({
       round,
       domainSlug,
       ...(round === 'r1' ? { subdomainSlug: subdomain } : {}),
       content: rawContent,
     });
+    if (!parsed.success)
+      throw new DraftFieldValidationError(questionFieldMessages(parsed.error));
+    return parsed.data;
   }
 
   const draftSnapshot = useMemo(() => {
@@ -955,6 +1083,7 @@ export function AuthoringPage() {
     if (questionReadOnly) return;
     setHasUserEdited(true);
     setIsDirty(true);
+    setFieldErrors([]);
     setSaveState((current) =>
       current === 'saving' || current === 'submitting' ? current : 'idle',
     );
@@ -998,12 +1127,13 @@ export function AuthoringPage() {
             fields?: Array<{ path: string; message: string }>;
           };
         };
+        if (result.error?.fields?.length)
+          throw new DraftFieldValidationError(
+            questionFieldMessages({ fields: result.error.fields }),
+          );
         if (!response.ok || !result.data?.id)
           throw new Error(
-            result.error?.fields
-              ?.map((field) => `${field.path}: ${field.message}`)
-              .join(' · ') ||
-              result.error?.message ||
+            result.error?.message ||
               'The question could not be saved.',
           );
         const version = result.data.version ?? existingVersion;
@@ -1070,9 +1200,7 @@ export function AuthoringPage() {
           setIsDirty(true);
           setSaveState('error');
           notifyError(
-            error instanceof Error
-              ? `Autosave failed: ${error.message}`
-              : 'Autosave failed. Save your draft again.',
+            `Autosave failed. Your latest changes are still here. ${actionErrorMessage(error, 'Save your draft again.')}`,
           );
         });
     }, 1500);
@@ -1100,6 +1228,7 @@ export function AuthoringPage() {
   async function saveDraft() {
     if (questionReadOnly) return;
     clearAutosaveTimer();
+    setFieldErrors([]);
     if (hasUploadingImage) {
       notifyError('Wait for image uploads to finish before saving.');
       return;
@@ -1109,11 +1238,9 @@ export function AuthoringPage() {
       snapshot = JSON.stringify(buildDraftBody());
     } catch (error) {
       setSaveState('error');
-      notifyError(
-        error instanceof Error
-          ? error.message
-          : 'Complete the required fields before saving.',
-      );
+      const messages = questionFieldMessages(error);
+      if (messages.length) setFieldErrors(messages);
+      else notifyError(actionErrorMessage(error, 'The draft could not be saved.'));
       return;
     }
     attemptedSnapshotRef.current = snapshot;
@@ -1130,17 +1257,14 @@ export function AuthoringPage() {
       }
     } catch (error) {
       setSaveState('error');
-      notifyError(
-        error instanceof Error
-          ? error.message
-          : 'The question could not be saved.',
-      );
+      notifyError(actionErrorMessage(error, 'The draft could not be saved.'));
     }
   }
 
   async function submitForReview() {
     if (questionReadOnly) return;
     clearAutosaveTimer();
+    setFieldErrors([]);
     if (hasUploadingImage) {
       notifyError('Wait for image uploads to finish before submitting.');
       return;
@@ -1150,11 +1274,9 @@ export function AuthoringPage() {
       snapshot = JSON.stringify(buildDraftBody());
     } catch (error) {
       setSaveState('error');
-      notifyError(
-        error instanceof Error
-          ? error.message
-          : 'Complete the required fields before submitting.',
-      );
+      const messages = questionFieldMessages(error);
+      if (messages.length) setFieldErrors(messages);
+      else notifyError(actionErrorMessage(error, 'The question could not be submitted.'));
       return;
     }
     attemptedSnapshotRef.current = snapshot;
@@ -1192,11 +1314,7 @@ export function AuthoringPage() {
       void refreshQuestionHistory(saved.id);
     } catch (error) {
       setSaveState('error');
-      notifyError(
-        error instanceof Error
-          ? error.message
-          : 'The question could not be submitted.',
-      );
+      notifyError(actionErrorMessage(error, 'The question could not be submitted.'));
     }
   }
 
@@ -1721,6 +1839,30 @@ export function AuthoringPage() {
                   </p>
                 </div>
               </div>
+              {Object.values(setupWarnings).some(Boolean) && (
+                <div className="portal-notice warning" role="status">
+                  <div>
+                    <strong>Some question setup details are unavailable.</strong>
+                    <ul>
+                      {Object.values(setupWarnings)
+                        .filter(Boolean)
+                        .map((warning) => <li key={warning}>{warning}</li>)}
+                    </ul>
+                  </div>
+                </div>
+              )}
+              {fieldErrors.length > 0 && (
+                <div className="portal-notice error" role="alert">
+                  <div>
+                    <strong>Please fix these details before saving or submitting:</strong>
+                    <ul>
+                      {fieldErrors.map((message, index) => (
+                        <li key={`${index}-${message}`}>{message}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
               <fieldset
                 className="question-editor-fields"
                 disabled={questionReadOnly}

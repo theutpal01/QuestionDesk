@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { PortalLayout, usePortalSession } from '../components/PortalLayout';
+import { userFacingErrorMessage } from '../components/ToastNotifications';
 
 type Domain = { id: string; slug: string; name: string; category: string };
 type Subdomain = { id: string; name: string; domain_id: string; domain_name: string };
@@ -56,7 +57,12 @@ export function MembershipPage() {
         setSubdomains(subdomainResult.data);
         setDomainId('');
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'The domain list could not be loaded.');
+        setError(
+          userFacingErrorMessage(
+            caught instanceof Error ? caught.message : '',
+            'The domain list could not be loaded. Refresh the page or try again later.',
+          ),
+        );
       } finally {
         setLoadingOptions(false);
       }
@@ -92,9 +98,10 @@ export function MembershipPage() {
       window.location.assign('/dashboard');
     } catch (caught) {
       setError(
-        caught instanceof Error
-          ? caught.message
-          : 'Your membership could not be saved. Try again.',
+        userFacingErrorMessage(
+          caught instanceof Error ? caught.message : '',
+          'Your membership could not be saved. Try again.',
+        ),
       );
     } finally {
       setBusy(false);

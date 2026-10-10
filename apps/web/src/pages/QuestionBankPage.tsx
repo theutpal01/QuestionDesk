@@ -114,6 +114,7 @@ export function QuestionBankPage() {
   const [taxonomy, setTaxonomy] = useState<
     Array<{ slug: string; name: string }>
   >([]);
+  const [taxonomyError, setTaxonomyError] = useState('');
   const selected = items.find((item) => item.id === selectedId);
   useEffect(() => {
     if (session && !canBrowseApprovedBank && view === 'approved') {
@@ -168,12 +169,23 @@ export function QuestionBankPage() {
     void loadItems();
   }, [loadItems]);
   useEffect(() => {
-    void fetch('/api/v1/questions/taxonomy', { credentials: 'include' })
-      .then((response) => response.json())
-      .then((payload: { data?: Array<{ slug: string; name: string }> }) =>
-        setTaxonomy(payload.data ?? []),
-      )
-      .catch(() => setTaxonomy([]));
+    void (async () => {
+      try {
+        const response = await fetch('/api/v1/questions/taxonomy', {
+          credentials: 'include',
+        });
+        const payload = (await response.json()) as {
+          data?: Array<{ slug: string; name: string }>;
+        };
+        if (!response.ok || !payload.data)
+          throw new Error('Taxonomy unavailable');
+        setTaxonomy(payload.data);
+      } catch {
+        setTaxonomyError(
+          'Subdomain filter options could not be loaded. Refresh the page to try again.',
+        );
+      }
+    })();
   }, []);
   const filtered =
     view === 'approved'
@@ -545,6 +557,12 @@ export function QuestionBankPage() {
           </button>
         </div>
         {view === 'approved' && (
+          <>
+          {taxonomyError && (
+            <p className="portal-notice warning" role="status">
+              {taxonomyError}
+            </p>
+          )}
           <section
             className="bank-filter-panel"
             aria-label="Approved bank filters"
@@ -712,6 +730,7 @@ export function QuestionBankPage() {
               />
             </label>
           </section>
+          </>
         )}
         {view === 'approved' && (
           <div className="bank-bulk-toolbar">

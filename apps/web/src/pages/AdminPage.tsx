@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   List,
   Trash2,
+  Link2,
 } from 'lucide-react';
 import {
   notifySuccess,
@@ -36,6 +37,7 @@ type Tab =
   | 'taxonomy'
   | 'policies'
   | 'sheets'
+  | 'recruitment'
   | 'audit';
 type ApiError = {
   error?: {
@@ -101,6 +103,19 @@ type Job = {
   next_attempt_at: string;
   synced_at: string | null;
 };
+type RecruitmentAdminState = {
+  configured: boolean;
+  enabled: boolean;
+  environment: string;
+  mappings: Array<{ object_type: 'DOMAIN' | 'SUBDOMAIN'; questiondesk_id: string; recruitment_id: string; target_label: string; source_slug: string | null; source_name: string | null; subdomain_slug: string | null; subdomain_name: string | null }>;
+  jobs: Array<{ id: string; source_batch_id: string; status: string; item_count: number; attempts: number; last_error_code: string | null; created_at: string }>;
+  withdrawals: Array<{ id: string; source_operation_id: string; source_question_id: string; scope: string; status: string; attempts: number; last_error_code: string | null; created_at: string }>;
+};
+type RecruitmentCatalog = {
+  targets: Array<{ object_type: 'DOMAIN' | 'SUBDOMAIN'; target_id: string; slug: string; name: string; parent_target_id: string | null; enabled: boolean }>;
+  sources: Array<{ object_type: 'DOMAIN' | 'SUBDOMAIN'; questiondesk_id: string; slug: string; name: string; parent_id: string | null }>;
+  mappings: Array<{ object_type: 'DOMAIN' | 'SUBDOMAIN'; questiondesk_id: string; recruitment_id: string }>;
+};
 type AuditEntry = {
   id: string;
   actor_email: string | null;
@@ -129,6 +144,7 @@ type RoundSetting = {
   enabled: boolean;
   allowed_types: Array<'MCQ' | 'CODING' | 'WRITTEN'>;
   mcq_answer_modes: Array<'single' | 'multiple'>;
+  difficulty_marks: { EASY: number; MEDIUM: number; HARD: number } | null;
   eligible_subdomain_ids: string[];
   min_duration_seconds: number;
   max_duration_seconds: number;
@@ -144,6 +160,7 @@ const roundFieldLabels: Record<string, string> = {
   closeAt: 'Submission closing time',
   allowedTypes: 'Question formats',
   mcqAnswerModes: 'MCQ answer formats',
+  difficultyMarks: 'Marks by difficulty',
   eligibleSubdomainIds: 'Eligible Round 1 subdomains',
 };
 type PolicyForm = {
@@ -340,6 +357,12 @@ export function AdminPage() {
     {},
   );
   const [confirmResync, setConfirmResync] = useState(false);
+  const [recruitmentState, setRecruitmentState] = useState<RecruitmentAdminState | null>(null);
+  const [recruitmentCatalog, setRecruitmentCatalog] = useState<RecruitmentCatalog | null>(null);
+  const [recruitmentPreview, setRecruitmentPreview] = useState<{ eligible_question_ids: string[]; eligible_count: number; excluded_count: number; excluded: Array<{ question_id: string; reason: string }>; estimated_bytes: number } | null>(null);
+  const [recruitmentRounds, setRecruitmentRounds] = useState<Array<'R0' | 'R1'>>(['R0', 'R1']);
+  const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
+  const [withdrawalForm, setWithdrawalForm] = useState({ questionId: '', revisionId: '', reason: '' });
 
   const request = useCallback(
     async <T,>(path: string, init?: RequestInit): Promise<T> => {
@@ -456,6 +479,14 @@ export function AdminPage() {
               exportExplanations: Boolean(config.data.export_explanations),
               exportAttachmentUrls: Boolean(config.data.export_attachment_urls),
             });
+        } else if (current === 'recruitment') {
+          const [state, catalog] = await Promise.all([
+            request<RecruitmentAdminState>('/integrations/recruitment'),
+            request<RecruitmentCatalog>('/integrations/recruitment/catalog'),
+          ]);
+          setRecruitmentState(state);
+          setRecruitmentCatalog(catalog);
+          setMappingTargets(Object.fromEntries(catalog.mappings.map((item) => [`${item.object_type}:${item.questiondesk_id}`, item.recruitment_id])));
         } else if (current === 'audit')
           setAudit(await request<AuditEntry[]>('/audit?limit=200'));
       } catch (caught) {
@@ -843,6 +874,7 @@ export function AdminPage() {
           enabled: setting.enabled,
           allowedTypes: setting.allowed_types,
           mcqAnswerModes: setting.mcq_answer_modes,
+          difficultyMarks: setting.difficulty_marks,
           eligibleSubdomainIds: setting.eligible_subdomain_ids.filter((id) =>
             taxonomy.some(
               (item) =>
@@ -1070,6 +1102,69 @@ export function AdminPage() {
       setBusy(false);
     }
   }
+
+  async function refreshRecruitmentCatalog() {
+    setBusy(true);
+    try {
+      await request('/integrations/recruitment/catalog/refresh', { method: 'POST' });
+      await loadTab('recruitment');
+      setNotice('Recruitment taxonomy catalog refreshed.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not refresh the Recruitment catalog.');
+    } finally { setBusy(false); }
+  }
+
+  async function saveRecruitmentMapping(type: 'DOMAIN' | 'SUBDOMAIN', questiondeskId: string) {
+    const targetId = mappingTargets[`${type}:${questiondeskId}`];
+    if (!targetId) return;
+    setBusy(true);
+    try {
+      await request('/integrations/recruitment/mappings', { method: 'PUT', body: JSON.stringify({ object_type: type, questiondesk_id: questiondeskId, recruitment_id: targetId }) });
+      await loadTab('recruitment');
+      setNotice('Taxonomy mapping saved.');
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not save the mapping.'); }
+    finally { setBusy(false); }
+  }
+
+  async function previewRecruitmentSync() {
+    setBusy(true);
+    try {
+      const preview = await request<NonNullable<typeof recruitmentPreview>>('/integrations/recruitment/dry-run', { method: 'POST', body: JSON.stringify({ rounds: recruitmentRounds, question_ids: [], limit: 100 }) });
+      setRecruitmentPreview(preview);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not preview the sync.'); }
+    finally { setBusy(false); }
+  }
+
+  async function queueRecruitmentSync() {
+    if (!recruitmentPreview?.eligible_question_ids.length) return;
+    setBusy(true);
+    try {
+      const result = await request<{ job_id: string; selected_count: number }>('/integrations/recruitment/sync-jobs', { method: 'POST', body: JSON.stringify({ rounds: recruitmentRounds, question_ids: recruitmentPreview.eligible_question_ids, limit: recruitmentPreview.eligible_question_ids.length }) });
+      setNotice(`Queued ${result.selected_count} approved question revisions for Recruitment.`);
+      setRecruitmentPreview(null);
+      await loadTab('recruitment');
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not queue the sync.'); }
+    finally { setBusy(false); }
+  }
+
+  async function retryRecruitmentJob(id: string) {
+    setBusy(true);
+    try { await request(`/integrations/recruitment/sync-jobs/${id}/retry`, { method: 'POST', body: '{}' }); await loadTab('recruitment'); }
+    catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not retry the sync job.'); }
+    finally { setBusy(false); }
+  }
+
+  async function queueRecruitmentWithdrawal(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await request('/integrations/recruitment/withdrawals', { method: 'POST', body: JSON.stringify({ source_question_id: withdrawalForm.questionId, scope: withdrawalForm.revisionId ? 'REVISION' : 'QUESTION', source_revision_id: withdrawalForm.revisionId || null, reason: withdrawalForm.reason }) });
+      setWithdrawalForm({ questionId: '', revisionId: '', reason: '' });
+      setNotice('Withdrawal request queued for Recruitment.');
+      await loadTab('recruitment');
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not queue the withdrawal.'); }
+    finally { setBusy(false); }
+  }
   async function routeIssue(issue: (typeof routing)[number]) {
     const reason = routingReasons[issue.id]?.trim() ?? '';
     if (reason.length < 10 || !session) return;
@@ -1205,6 +1300,7 @@ export function AdminPage() {
       icon: <Settings size={18} />,
     },
     { id: 'sheets', label: 'Google Sheets', icon: <Table2 size={18} /> },
+    { id: 'recruitment', label: 'Recruitment API', icon: <Link2 size={18} /> },
     { id: 'audit', label: 'Audit history', icon: <RefreshCw size={18} /> },
   ];
   return (
@@ -2107,6 +2203,36 @@ export function AdminPage() {
                     </label>
                   </div>
                   <fieldset className="round-type-options">
+                    <legend>Marks assigned to each difficulty</legend>
+                    <p className="field-hint span-all">These round settings determine marks for every imported question. Authors choose difficulty; administrators set the score.</p>
+                    {(['EASY', 'MEDIUM', 'HARD'] as const).map((level) => (
+                      <label className="field" key={level}>
+                        <span>{level[0]}{level.slice(1).toLowerCase()}</span>
+                        <div className="number-control">
+                          <input
+                            type="number"
+                            min={1}
+                            max={10000}
+                            required
+                            value={setting.difficulty_marks?.[level] ?? ''}
+                            onChange={(event) => {
+                              const value = Number(event.target.value) || 0;
+                              updateRoundSetting(setting.code, {
+                                difficulty_marks: {
+                                  EASY: setting.difficulty_marks?.EASY ?? 0,
+                                  MEDIUM: setting.difficulty_marks?.MEDIUM ?? 0,
+                                  HARD: setting.difficulty_marks?.HARD ?? 0,
+                                  [level]: value,
+                                },
+                              });
+                            }}
+                          />
+                          <span>marks</span>
+                        </div>
+                      </label>
+                    ))}
+                  </fieldset>
+                  <fieldset className="round-type-options">
                     <legend>Question formats in this round</legend>
                     {(['MCQ', 'WRITTEN'] as const).map((type) => (
                       <label key={type} className="checkbox-field">
@@ -2205,7 +2331,11 @@ export function AdminPage() {
                     disabled={
                       busy ||
                       !setting.allowed_types.length ||
-                      !setting.mcq_answer_modes.length
+                      !setting.mcq_answer_modes.length ||
+                      !setting.difficulty_marks ||
+                      Object.values(setting.difficulty_marks).some(
+                        (marks) => marks < 1 || marks > 10000,
+                      )
                     }
                   >
                     {busy ? 'Saving…' : 'Save round setup'}
@@ -3171,6 +3301,58 @@ export function AdminPage() {
                 </tbody>
               </table>
             </div>
+          </section>
+        )}
+
+        {tab === 'recruitment' && (
+          <section className="admin-section">
+            <h2>Recruitment Portal API</h2>
+            <p className="section-intro">Send immutable, approved R0/R1 MCQ and Written revisions to the Recruitment staging queue. Recruitment owns test setup and candidate assignment.</p>
+            <div className="portal-notice">
+              {recruitmentState?.configured ? 'Server credentials are configured.' : 'Set RECRUITMENT_API_BASE_URL and RECRUITMENT_API_TOKEN in the API environment.'}
+              {' '}Integration {recruitmentState?.enabled ? 'enabled' : 'disabled'} · Environment: {recruitmentState?.environment ?? 'unknown'}
+            </div>
+            <div className="decision-actions">
+              <button className="secondary-action" type="button" disabled={busy || !recruitmentState?.configured} onClick={() => void refreshRecruitmentCatalog()}>Refresh Recruitment catalog</button>
+              {(['R0', 'R1'] as const).map((round) => <label className="checkbox-field" key={round}>
+                <input type="checkbox" checked={recruitmentRounds.includes(round)} onChange={(event) => setRecruitmentRounds((current) => event.target.checked ? [...current, round] : current.filter((value) => value !== round))} /> {round}
+              </label>)}
+              <button className="secondary-action" type="button" disabled={busy || !recruitmentRounds.length} onClick={() => void previewRecruitmentSync()}>Preview eligible questions</button>
+            </div>
+            {recruitmentPreview && <div className="admin-confirm-panel">
+              <strong>{recruitmentPreview.eligible_count} eligible · {recruitmentPreview.excluded_count} excluded · {recruitmentPreview.estimated_bytes.toLocaleString()} bytes</strong>
+              {recruitmentPreview.excluded.slice(0, 8).map((item) => <span key={`${item.question_id}:${item.reason}`}>{item.question_id.slice(0, 8)}… — {item.reason}</span>)}
+              <div><button className="submit-button compact" type="button" disabled={busy || !recruitmentPreview.eligible_count || !recruitmentState?.enabled} onClick={() => void queueRecruitmentSync()}>Queue immutable batch</button></div>
+            </div>}
+            <h3>Taxonomy mappings</h3>
+            <p className="field-hint">Map each QuestionDesk domain and subdomain to the corresponding Recruitment ID. Similar names are not mapped automatically.</p>
+            {!recruitmentCatalog?.targets.length && <p className="field-hint">Refresh the Recruitment catalog to load available target IDs.</p>}
+            <div className="table-wrap"><table><thead><tr><th>QuestionDesk taxonomy</th><th>Recruitment target</th><th /></tr></thead><tbody>
+              {recruitmentCatalog?.sources.map((source) => {
+                const key = `${source.object_type}:${source.questiondesk_id}`;
+                const targets = recruitmentCatalog.targets.filter((target) => target.object_type === source.object_type && target.enabled && (source.object_type !== 'SUBDOMAIN' || !source.parent_id || target.parent_target_id));
+                return <tr key={key}><td>{source.object_type === 'SUBDOMAIN' ? '↳ ' : ''}{source.name} <span className="field-hint">({source.slug})</span></td><td><select value={mappingTargets[key] ?? ''} onChange={(event) => setMappingTargets((current) => ({ ...current, [key]: event.target.value }))}><option value="">Choose target…</option>{targets.map((target) => <option key={target.target_id} value={target.target_id}>{target.name} · {target.slug}</option>)}</select></td><td><button className="secondary-action compact" type="button" disabled={busy || !mappingTargets[key]} onClick={() => void saveRecruitmentMapping(source.object_type, source.questiondesk_id)}>Save mapping</button></td></tr>;
+              })}
+            </tbody></table></div>
+            <h3>Recent API sync jobs</h3>
+            <div className="table-wrap"><table><thead><tr><th>Batch</th><th>Status</th><th>Questions</th><th>Attempts</th><th>Error</th><th /></tr></thead><tbody>
+              {recruitmentState?.jobs.map((job) => <tr key={job.id}><td>{job.source_batch_id.slice(0, 8)}…</td><td>{job.status}</td><td>{job.item_count}</td><td>{job.attempts}</td><td>{job.last_error_code ?? '—'}</td><td>{job.status === 'FAILED' && <button className="secondary-action compact" type="button" disabled={busy} onClick={() => void retryRecruitmentJob(job.id)}>Retry</button>}</td></tr>)}
+              {!recruitmentState?.jobs.length && <tr><td colSpan={6}>No API sync jobs yet.</td></tr>}
+            </tbody></table></div>
+            <h3>Withdraw a synced question</h3>
+            <p className="field-hint">This queues an idempotent notice to Recruitment. It does not delete source content or historical candidate attempts.</p>
+            <form className="admin-form" onSubmit={(event) => void queueRecruitmentWithdrawal(event)}>
+              <div className="admin-form-grid">
+                <label className="field"><span>QuestionDesk question ID</span><input required value={withdrawalForm.questionId} onChange={(event) => setWithdrawalForm({ ...withdrawalForm, questionId: event.target.value })} /></label>
+                <label className="field"><span>Revision ID (optional)</span><input value={withdrawalForm.revisionId} onChange={(event) => setWithdrawalForm({ ...withdrawalForm, revisionId: event.target.value })} /></label>
+                <label className="field"><span>Reason</span><input required minLength={5} maxLength={1000} value={withdrawalForm.reason} onChange={(event) => setWithdrawalForm({ ...withdrawalForm, reason: event.target.value })} /></label>
+              </div>
+              <button className="secondary-action" type="submit" disabled={busy || !recruitmentState?.configured}>Queue withdrawal</button>
+            </form>
+            <div className="table-wrap"><table><thead><tr><th>Operation</th><th>Question</th><th>Scope</th><th>Status</th><th>Error</th></tr></thead><tbody>
+              {recruitmentState?.withdrawals.map((item) => <tr key={item.id}><td>{item.source_operation_id.slice(0, 8)}…</td><td>{item.source_question_id.slice(0, 8)}…</td><td>{item.scope}</td><td>{item.status}</td><td>{item.last_error_code ?? '—'}</td></tr>)}
+              {!recruitmentState?.withdrawals.length && <tr><td colSpan={5}>No withdrawal requests yet.</td></tr>}
+            </tbody></table></div>
           </section>
         )}
 

@@ -3,6 +3,26 @@ import { Toaster, toast } from 'sonner';
 
 type ToastKind = 'success' | 'error';
 
+export function userFacingErrorMessage(message: string, fallback: string) {
+  const normalized = message.trim().toLowerCase();
+  if (
+    normalized === 'failed to fetch' ||
+    normalized === 'load failed' ||
+    normalized === 'fetch failed' ||
+    normalized.includes('networkerror when attempting to fetch')
+  )
+    return 'We could not reach the portal. Check your internet connection and try again.';
+  if (
+    normalized.startsWith('syntaxerror:') ||
+    normalized.includes('unexpected token') ||
+    normalized.includes('unexpected end of json')
+  )
+    return 'The portal returned an unexpected response. Refresh the page and try again.';
+  if (/^(request failed|http error|status code)\b/i.test(message))
+    return fallback;
+  return message || fallback;
+}
+
 export function useToastMessage(
   message: string,
   clearMessage: () => void,
@@ -10,17 +30,23 @@ export function useToastMessage(
 ) {
   useEffect(() => {
     if (!message) return;
-    toast[kind](message, { duration: 3000 });
+    toast[kind](
+      kind === 'error' ? userFacingErrorMessage(message, 'Something went wrong. Please try again.') : message,
+      { duration: kind === 'error' ? 8000 : 4000 },
+    );
     clearMessage();
   }, [clearMessage, kind, message]);
 }
 
 export function notifyError(message: string) {
-  toast.error(message, { duration: 3000 });
+  toast.error(
+    userFacingErrorMessage(message, 'Something went wrong. Please try again.'),
+    { duration: 8000 },
+  );
 }
 
 export function notifySuccess(message: string) {
-  toast.success(message, { duration: 3000 });
+  toast.success(message, { duration: 4000 });
 }
 
 export function PortalToaster() {

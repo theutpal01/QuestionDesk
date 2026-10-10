@@ -15,6 +15,79 @@ export {
   type RecruitmentMcqExport,
 } from './recruitment-export.js';
 
+export const recruitmentImportBatchSchema = z.object({
+  schema_version: z.literal(1),
+  source: z.literal('questiondesk'),
+  source_batch_id: z.uuid(),
+  created_at: z.iso.datetime({ offset: true }),
+  items: z.array(z.lazy(() => recruitmentImportItemSchema)).min(1).max(100),
+});
+
+const recruitmentMediaSchema = z.object({
+  url: z.url().refine((value) => new URL(value).protocol === 'https:'),
+  alt_text: z.string().trim().min(1).max(250),
+  media_type: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+});
+
+const recruitmentImportItemBaseSchema = z.object({
+  source_question_id: z.uuid(),
+  source_revision_id: z.uuid(),
+  round: z.enum(['R0', 'R1']),
+  domain: z.object({
+    source_id: z.uuid(),
+    slug: z.string().min(1),
+    name: z.string().min(1),
+    target_id: z.string().min(1),
+  }),
+  subdomain: z.object({
+    source_id: z.uuid(),
+    slug: z.string().min(1),
+    name: z.string().min(1),
+    target_id: z.string().min(1),
+  }).nullable(),
+  title: z.string().min(1).max(240),
+  prompt_markdown: z.string().min(1).max(20_000),
+  duration_seconds: z.number().int().positive(),
+  difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']),
+  max_marks: z.number().int().min(1).max(10_000),
+  question_image: recruitmentMediaSchema.nullable(),
+});
+
+const recruitmentImportOptionSchema = z.object({
+  source_option_id: z.uuid(),
+  ordinal: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  text_markdown: z.string().max(2_000),
+  image: recruitmentMediaSchema.nullable(),
+  is_correct: z.boolean(),
+});
+
+export const recruitmentImportItemSchema = z.discriminatedUnion('type', [
+  recruitmentImportItemBaseSchema.extend({
+    type: z.literal('MCQ'),
+    content: z.object({
+      answer_mode: z.enum(['single', 'multiple']),
+      options: z.array(recruitmentImportOptionSchema).length(4),
+      explanation: z.string().max(10_000),
+    }).superRefine((content, context) => {
+      const correct = content.options.filter((option) => option.is_correct).length;
+      if (content.answer_mode === 'single' && correct !== 1)
+        context.addIssue({ code: 'custom', path: ['options'], message: 'Single-answer MCQs need one correct option.' });
+      if (content.answer_mode === 'multiple' && correct < 2)
+        context.addIssue({ code: 'custom', path: ['options'], message: 'Multiple-answer MCQs need at least two correct options.' });
+    }),
+  }),
+  recruitmentImportItemBaseSchema.extend({
+    type: z.literal('WRITTEN'),
+    content: z.object({
+      rubric_markdown: z.string().trim().min(1).max(10_000),
+      reference_answer_markdown: z.string().max(20_000).nullable(),
+    }),
+  }),
+]);
+
+export type RecruitmentImportBatchV1 = z.infer<typeof recruitmentImportBatchSchema>;
+export type RecruitmentImportItemV1 = z.infer<typeof recruitmentImportItemSchema>;
+
 export const technicalSubdomains = [
   { slug: 'python', name: 'Python' },
   { slug: 'frontend', name: 'Frontend' },
@@ -160,14 +233,8 @@ export const questionDraftSchema = z
       .optional(),
     content: questionContentSchema,
   })
-  .refine((draft) => draft.round !== 'r0' || draft.content.type === 'mcq', {
-    message: 'Round 0 supports general MCQs only.',
-    path: ['content', 'type'],
-  })
   .refine(
-    (draft) =>
-      draft.round !== 'r1' ||
-      (draft.domainSlug !== undefined && draft.subdomainSlug !== undefined),
+    (draft) => draft.round !== 'r1' || (draft.domainSlug !== undefined && draft.subdomainSlug !== undefined),
     {
       message: 'Round 1 requires a domain and subdomain.',
       path: ['subdomainSlug'],

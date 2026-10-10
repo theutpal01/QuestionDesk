@@ -202,6 +202,35 @@ export function startSheetsSyncWorker(
   };
 }
 
+export async function processSheetsSyncCycle(pool: Pool): Promise<boolean> {
+  const client = await pool.connect();
+  let lockAcquired = false;
+  try {
+    const lock = await client.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_lock($1, $2) AS acquired',
+      [lockClass, lockObject],
+    );
+    lockAcquired = Boolean(lock.rows[0]?.acquired);
+    if (!lockAcquired) return false;
+    await processOneOutbox(pool);
+    await processOneJob(pool);
+    return true;
+  } finally {
+    if (lockAcquired) {
+      try {
+        await client.query('SELECT pg_advisory_unlock($1, $2)', [
+          lockClass,
+          lockObject,
+        ]);
+      } finally {
+        client.release();
+      }
+    } else {
+      client.release();
+    }
+  }
+}
+
 async function processOneOutbox(pool: Pool): Promise<void> {
   const event = await withTransaction(pool, async (client) => {
     const result = await client.query<OutboxEvent>(
@@ -584,9 +613,13 @@ async function accessToken(): Promise<string> {
   const payload = (await tokenResponse.json()) as {
     access_token?: string;
     expires_in?: number;
+    error?: string;
+    error_description?: string;
   };
   if (!tokenResponse.ok || !payload.access_token)
-    throw new Error(`Google token request failed (${tokenResponse.status})`);
+    throw new Error(
+      `Google token request failed (${tokenResponse.status}${payload.error ? `, ${payload.error}` : ''}${payload.error_description ? `: ${payload.error_description}` : ''})`,
+    );
   cachedToken = {
     value: payload.access_token,
     expiresAt: Date.now() + (payload.expires_in ?? 3600) * 1000,
@@ -610,8 +643,24 @@ async function sheetsRequest<T>(
     ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(20_000),
   });
-  if (!response.ok)
-    throw new Error(`Google Sheets API request failed (${response.status})`);
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => undefined)) as
+      | {
+          error?: {
+            message?: string;
+            errors?: Array<{ reason?: string }>;
+          };
+        }
+      | undefined;
+    const reasons = payload?.error?.errors
+      ?.map((error) => error.reason)
+      .filter((reason): reason is string => Boolean(reason));
+    const reason = reasons?.length ? `, ${[...new Set(reasons)].join(', ')}` : '';
+    const message = payload?.error?.message;
+    throw new Error(
+      `Google Sheets API request failed (${response.status}${reason})${message ? `: ${message}` : ''}`,
+    );
+  }
   return (await response.json()) as T;
 }
 

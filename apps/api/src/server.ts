@@ -2,12 +2,14 @@ import express, { type ErrorRequestHandler } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { resolve } from 'node:path';
+import { timingSafeEqual } from 'node:crypto';
 import { databasePool, isDatabaseConfigured } from './db.js';
 import authRouter, { requireAuth, rateLimit } from './auth.js';
 import questionRouter from './questions.js';
 import adminRouter from './admin.js';
 import dashboardRouter from './dashboard.js';
-import { startSheetsSyncWorker } from './sheets-worker.js';
+import { processSheetsSyncCycle, startSheetsSyncWorker } from './sheets-worker.js';
+import { processRecruitmentSyncJobs, startRecruitmentSyncWorker } from './recruitment-sync-worker.js';
 import {
   hasImageSignature,
   ImgBBRejectedError,
@@ -34,6 +36,45 @@ app.use('/api/v1/dashboard', dashboardRouter);
 app.get('/api/v1/health', (_request, response) =>
   response.json({ data: { process: 'up' } }),
 );
+app.get('/api/v1/cron/recruitment-sync', async (request, response) => {
+  const secret = process.env.CRON_SECRET;
+  const supplied = Buffer.from(request.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
+  const expected = Buffer.from(secret ?? '');
+  if (!secret || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    response.status(401).json({ error: { code: 'CRON_UNAUTHORIZED', message: 'A valid worker credential is required.' } });
+    return;
+  }
+  if (!databasePool) {
+    response.status(503).json({ error: { code: 'DATABASE_UNAVAILABLE', message: 'The worker database is unavailable.' } });
+    return;
+  }
+  try {
+    const result = await processRecruitmentSyncJobs(databasePool, 1);
+    response.json({ data: result });
+  } catch {
+    response.status(503).json({ error: { code: 'RECRUITMENT_WORKER_FAILED', message: 'The sync worker could not process queued jobs.' } });
+  }
+});
+app.get('/api/v1/cron/sheets-sync', async (request, response) => {
+  const secret = process.env.CRON_SECRET;
+  const supplied = Buffer.from(request.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '');
+  const expected = Buffer.from(secret ?? '');
+  if (!secret || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    response.status(401).json({ error: { code: 'CRON_UNAUTHORIZED', message: 'A valid worker credential is required.' } });
+    return;
+  }
+  if (!databasePool) {
+    response.status(503).json({ error: { code: 'DATABASE_UNAVAILABLE', message: 'The worker database is unavailable.' } });
+    return;
+  }
+  try {
+    const lockAcquired = await processSheetsSyncCycle(databasePool);
+    response.json({ data: { lockAcquired } });
+  } catch (error) {
+    console.error('Sheets cron cycle failed:', error);
+    response.status(503).json({ error: { code: 'SHEETS_WORKER_FAILED', message: 'The Sheets sync worker could not process queued jobs.' } });
+  }
+});
 app.get('/api/v1/ready', async (_request, response) => {
   if (!isDatabaseConfigured()) {
     response
@@ -62,6 +103,9 @@ app.get('/api/v1/ready', async (_request, response) => {
       all_domain_scopes_applied: boolean;
       draft_scope_edits_applied: boolean;
       scoped_member_assignments_applied: boolean;
+      round_zero_written_applied: boolean;
+      recruitment_import_applied: boolean;
+      difficulty_marks_applied: boolean;
     }>(`SELECT
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '005_rate_limits') AS rate_limits_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '009_mcq_answer_modes') AS answer_modes_applied,
@@ -69,7 +113,10 @@ app.get('/api/v1/ready', async (_request, response) => {
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '011_round_zero_domain_scope') AS round_zero_domain_scope_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '012_all_domain_question_scopes') AS all_domain_scopes_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '013_draft_scope_edits') AS draft_scope_edits_applied,
-      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '015_scoped_member_assignments') AS scoped_member_assignments_applied`);
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '015_scoped_member_assignments') AS scoped_member_assignments_applied,
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '015_round_zero_written_questions') AS round_zero_written_applied,
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '016_recruitment_import') AS recruitment_import_applied,
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '017_difficulty_mark_mapping') AS difficulty_marks_applied`);
     if (
       !requiredMigrations.rows[0]?.rate_limits_applied ||
       !requiredMigrations.rows[0]?.answer_modes_applied ||
@@ -77,7 +124,10 @@ app.get('/api/v1/ready', async (_request, response) => {
       !requiredMigrations.rows[0]?.round_zero_domain_scope_applied ||
       !requiredMigrations.rows[0]?.all_domain_scopes_applied ||
       !requiredMigrations.rows[0]?.draft_scope_edits_applied ||
-      !requiredMigrations.rows[0]?.scoped_member_assignments_applied
+      !requiredMigrations.rows[0]?.scoped_member_assignments_applied ||
+      !requiredMigrations.rows[0]?.round_zero_written_applied ||
+      !requiredMigrations.rows[0]?.recruitment_import_applied ||
+      !requiredMigrations.rows[0]?.difficulty_marks_applied
     ) {
       response.status(503).json({
         data: { process: 'up', database: 'up', schema: 'migrations_pending' },
@@ -221,12 +271,16 @@ if (isStandaloneProcess) {
   const stopSheetsWorker = databasePool
     ? startSheetsSyncWorker(databasePool, (message) => console.error(message))
     : async () => undefined;
+  const stopRecruitmentWorker = databasePool
+    ? startRecruitmentSyncWorker(databasePool, (message) => console.error(message))
+    : async () => undefined;
 
   for (const signal of ['SIGTERM', 'SIGINT'] as const) {
     process.once(signal, () => {
       server.close(() => {
         void (async () => {
           await stopSheetsWorker();
+          await stopRecruitmentWorker();
           await databasePool?.end();
           process.exit(0);
         })();

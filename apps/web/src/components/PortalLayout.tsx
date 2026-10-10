@@ -80,6 +80,14 @@ export function usePortalSession() {
             setMessage(
               'The portal needs its database and Google sign-in settings before it can open.',
             );
+          } else if (response.status === 403) {
+            setMessage(
+              'This account does not have access to the Question Portal. Contact a portal administrator if you think this is a mistake.',
+            );
+          } else if (response.status !== 401) {
+            setMessage(
+              'The portal could not check your sign-in right now. Refresh the page and try again.',
+            );
           }
           return;
         }

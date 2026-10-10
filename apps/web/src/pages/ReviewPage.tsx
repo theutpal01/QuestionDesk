@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Clock3,
@@ -135,6 +135,9 @@ export function ReviewPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
   const [history, setHistory] = useState<History | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [feedbackError, setFeedbackError] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   useToastMessage(error, () => setError(''), 'error');
@@ -155,6 +158,7 @@ export function ReviewPage() {
       (role) => role.role === 'ADMIN' || role.role === 'COMMUNITY_LEAD',
     ),
   );
+  const historyRequestRef = useRef(0);
 
   const loadQueue = useCallback(async () => {
     if (!session) return;
@@ -189,29 +193,57 @@ export function ReviewPage() {
   useEffect(() => {
     void loadQueue();
   }, [loadQueue]);
+
+  const loadHistory = useCallback(async (questionId: string) => {
+    if (!session) return;
+    const requestId = ++historyRequestRef.current;
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const response = await fetch(`/api/v1/questions/${questionId}/history`, {
+        credentials: 'include',
+      });
+      const result = (await response.json()) as {
+        data?: History;
+        error?: { message?: string };
+      };
+      if (!response.ok || !result.data)
+        throw new Error(result.error?.message ?? 'History is unavailable.');
+      if (requestId === historyRequestRef.current) setHistory(result.data);
+    } catch {
+      if (requestId === historyRequestRef.current) {
+        setHistory(null);
+        setHistoryError('Review history could not be loaded. Try again.');
+      }
+    } finally {
+      if (requestId === historyRequestRef.current) setHistoryLoading(false);
+    }
+  }, [session]);
+
   useEffect(() => {
     if (!selected || !session) {
+      historyRequestRef.current += 1;
       setHistory(null);
+      setHistoryError('');
+      setHistoryLoading(false);
       return;
     }
-    void fetch(`/api/v1/questions/${selected.id}/history`, {
-      credentials: 'include',
-    })
-      .then(async (response) =>
-        response.ok ? (response.json() as Promise<{ data: History }>) : null,
-      )
-      .then((result) => setHistory(result?.data ?? null))
-      .catch(() => setHistory(null));
-  }, [selected?.id, session]);
+    setFeedback('');
+    setFeedbackError('');
+    setHistory(null);
+    void loadHistory(selected.id);
+  }, [selected?.id, session, loadHistory]);
 
   async function decide(decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT') {
     if (!session || !selected) return;
     if (decision !== 'APPROVE' && !feedback.trim()) {
-      setError(
+      setFeedbackError(
         'Add feedback before requesting changes or rejecting this question.',
       );
+      document.getElementById('reviewer-feedback')?.focus();
       return;
     }
+    setFeedbackError('');
     setBusy(true);
     setError('');
     setNotice('');
@@ -407,7 +439,20 @@ export function ReviewPage() {
                 <h3>
                   <Clock3 size={17} /> Review history
                 </h3>
-                {history?.actions.length ? (
+                {historyLoading ? (
+                  <p className="field-hint" role="status">Loading review history…</p>
+                ) : historyError ? (
+                  <div className="portal-notice error" role="alert">
+                    <span>{historyError}</span>
+                    <button
+                      type="button"
+                      className="secondary-action compact"
+                      onClick={() => void loadHistory(selected.id)}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : history?.actions.length ? (
                   history.actions.map((action) => (
                     <div className="history-entry" key={action.id}>
                       <strong>
@@ -431,12 +476,23 @@ export function ReviewPage() {
                     <small>Required for changes or rejection</small>
                   </span>
                   <textarea
+                    id="reviewer-feedback"
                     value={feedback}
-                    onChange={(event) => setFeedback(event.target.value)}
+                    onChange={(event) => {
+                      setFeedback(event.target.value);
+                      if (event.target.value.trim()) setFeedbackError('');
+                    }}
                     rows={3}
                     maxLength={10000}
+                    aria-invalid={Boolean(feedbackError)}
+                    aria-describedby={feedbackError ? 'reviewer-feedback-error' : undefined}
                     placeholder="Give the author specific, actionable feedback."
                   />
+                  {feedbackError && (
+                    <small id="reviewer-feedback-error" className="field-error" role="alert">
+                      {feedbackError}
+                    </small>
+                  )}
                 </label>
                 <div className="decision-actions">
                   <button

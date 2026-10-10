@@ -8,6 +8,17 @@ import {
 } from './sheets-worker.js';
 import { loadRecruitmentMcqExport } from './recruitment-export-data.js';
 import { recruitmentMcqXlsx, type RecruitmentMcqExport } from '@gdg/shared';
+import { randomUUID } from 'node:crypto';
+import {
+  loadRecruitmentImportSelection,
+  validateRecruitmentBatchPayload,
+} from './recruitment-import-data.js';
+import {
+  canonicalJson,
+  payloadDigest,
+  recruitmentIntegrationConfigured,
+  recruitmentIntegrationEnabled,
+} from './recruitment-sync-worker.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -565,6 +576,11 @@ const roundSettingsSchema = z
         (values) => new Set(values).size === values.length,
         'Subdomains must be unique.',
       ),
+    difficultyMarks: z.object({
+      EASY: z.number().int().min(1).max(10_000),
+      MEDIUM: z.number().int().min(1).max(10_000),
+      HARD: z.number().int().min(1).max(10_000),
+    }),
     minDurationSeconds: z.number().int().min(1).max(86400),
     maxDurationSeconds: z.number().int().min(1).max(86400),
     openAt: z.string().datetime({ offset: true }).nullable(),
@@ -604,7 +620,7 @@ const roundSettingsSchema = z
 router.get('/rounds', async (_request, response) => {
   try {
     const result =
-      await query(`SELECT r.code, r.label, r.enabled, array_to_json(r.allowed_types) AS allowed_types, r.mcq_answer_modes, r.min_duration_seconds, r.max_duration_seconds, r.open_at, r.close_at, r.timezone,
+      await query(`SELECT r.code, r.label, r.enabled, array_to_json(r.allowed_types) AS allowed_types, r.mcq_answer_modes, r.difficulty_marks, r.min_duration_seconds, r.max_duration_seconds, r.open_at, r.close_at, r.timezone,
         COALESCE(array_agg(rs.subdomain_id) FILTER (WHERE rs.subdomain_id IS NOT NULL), ARRAY[]::uuid[]) AS eligible_subdomain_ids
       FROM rounds r LEFT JOIN round_subdomains rs ON rs.round_id = r.id
       GROUP BY r.id ORDER BY r.code`);
@@ -654,13 +670,14 @@ router.put('/rounds/:code', async (request, response) => {
           );
       }
       const updated = await client.query(
-        `UPDATE rounds SET enabled = $2, allowed_types = $3::question_type[], mcq_answer_modes = $4::text[], min_duration_seconds = $5, max_duration_seconds = $6, open_at = $7, close_at = $8, timezone = $9
-        WHERE code = $1::question_round RETURNING code, label, enabled, array_to_json(allowed_types) AS allowed_types, mcq_answer_modes, min_duration_seconds, max_duration_seconds, open_at, close_at, timezone`,
+        `UPDATE rounds SET enabled = $2, allowed_types = $3::question_type[], mcq_answer_modes = $4::text[], difficulty_marks = $5::jsonb, min_duration_seconds = $6, max_duration_seconds = $7, open_at = $8, close_at = $9, timezone = $10
+        WHERE code = $1::question_round RETURNING code, label, enabled, array_to_json(allowed_types) AS allowed_types, mcq_answer_modes, difficulty_marks, min_duration_seconds, max_duration_seconds, open_at, close_at, timezone`,
         [
           code,
           parsed.data.enabled,
           parsed.data.allowedTypes,
           parsed.data.mcqAnswerModes,
+          JSON.stringify(parsed.data.difficultyMarks),
           parsed.data.minDurationSeconds,
           parsed.data.maxDurationSeconds,
           parsed.data.openAt,
@@ -1299,6 +1316,204 @@ const sheetsSchema = z
     message: 'Round 0 and Round 1 must use separate tabs.',
   });
 
+const recruitmentSelectionSchema = z.object({
+  rounds: z.array(z.enum(['R0', 'R1'])).min(1).max(2),
+  question_ids: z.array(z.uuid()).max(100).default([]),
+  limit: z.number().int().min(1).max(100).default(100),
+});
+
+router.get('/integrations/recruitment', async (_request, response) => {
+  try {
+    const [mappings, jobs, withdrawals] = await Promise.all([
+      query(`SELECT m.object_type, m.questiondesk_id, m.recruitment_id, m.target_label,
+          d.slug AS source_slug, d.name AS source_name, d.enabled AS source_enabled,
+          sd.slug AS subdomain_slug, sd.name AS subdomain_name, sd.enabled AS subdomain_enabled
+        FROM recruitment_catalog_mappings m
+        LEFT JOIN domains d ON m.object_type = 'DOMAIN' AND d.id = m.questiondesk_id
+        LEFT JOIN subdomains sd ON m.object_type = 'SUBDOMAIN' AND sd.id = m.questiondesk_id
+        WHERE m.active ORDER BY m.object_type, source_name, subdomain_name`),
+      query(`SELECT id, source_batch_id, status, item_count, attempts, last_error_code, created_at, updated_at
+        FROM recruitment_sync_jobs ORDER BY created_at DESC LIMIT 30`),
+      query(`SELECT id, source_operation_id, source_question_id, scope, status, attempts, last_error_code, created_at
+        FROM recruitment_withdrawal_jobs ORDER BY created_at DESC LIMIT 20`),
+    ]);
+    response.json({ data: {
+      configured: recruitmentIntegrationConfigured(),
+      enabled: recruitmentIntegrationEnabled(),
+      environment: process.env.RECRUITMENT_ENVIRONMENT ?? process.env.NODE_ENV ?? 'development',
+      mappings: mappings.rows,
+      jobs: jobs.rows,
+      withdrawals: withdrawals.rows,
+    } });
+  } catch {
+    response.status(503).json({ error: { code: 'RECRUITMENT_STATE_UNAVAILABLE', message: 'Recruitment integration state could not be loaded.' } });
+  }
+});
+
+router.post('/integrations/recruitment/catalog/refresh', async (_request, response) => {
+  const base = process.env.RECRUITMENT_API_BASE_URL;
+  const token = process.env.RECRUITMENT_API_TOKEN;
+  if (!base || !token) return sendError(response, 409, 'RECRUITMENT_CREDENTIAL_MISSING', 'Configure the Recruitment API URL and token on the API server.');
+  try {
+    const url = new URL('/api/integrations/questiondesk/v1/catalog/', base);
+    const result = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+    if (!result.ok) throw new Error(`Catalog API returned ${result.status}`);
+    const catalog = z.object({
+      domains: z.array(z.object({ id: z.string().min(1), slug: z.string().min(1), name: z.string().min(1), enabled: z.boolean().default(true) })),
+      subdomains: z.array(z.object({ id: z.string().min(1), slug: z.string().min(1), name: z.string().min(1), domain_id: z.string().min(1), enabled: z.boolean().default(true) })),
+    }).parse(await result.json());
+    if (catalog.domains.length + catalog.subdomains.length > 5000) throw new Error('Catalog exceeds supported size.');
+    const refreshed = await inTransaction(async (client) => {
+      await client.query(`UPDATE recruitment_catalog_cache SET enabled = false, refreshed_at = now()`);
+      for (const item of catalog.domains) await client.query(
+        `INSERT INTO recruitment_catalog_cache (object_type, target_id, slug, name, enabled, refreshed_at)
+         VALUES ('DOMAIN', $1, $2, $3, $4, now()) ON CONFLICT (object_type, target_id) DO UPDATE
+         SET slug = EXCLUDED.slug, name = EXCLUDED.name, enabled = EXCLUDED.enabled, refreshed_at = now()`,
+        [item.id, item.slug, item.name, item.enabled]);
+      for (const item of catalog.subdomains) await client.query(
+        `INSERT INTO recruitment_catalog_cache (object_type, target_id, slug, name, parent_target_id, enabled, refreshed_at)
+         VALUES ('SUBDOMAIN', $1, $2, $3, $4, $5, now()) ON CONFLICT (object_type, target_id) DO UPDATE
+         SET slug = EXCLUDED.slug, name = EXCLUDED.name, parent_target_id = EXCLUDED.parent_target_id,
+             enabled = EXCLUDED.enabled, refreshed_at = now()`,
+        [item.id, item.slug, item.name, item.domain_id, item.enabled]);
+      return { domains: catalog.domains.length, subdomains: catalog.subdomains.length };
+    });
+    response.json({ data: refreshed });
+  } catch {
+    response.status(502).json({ error: { code: 'RECRUITMENT_CATALOG_FAILED', message: 'The Recruitment taxonomy catalog could not be refreshed.' } });
+  }
+});
+
+router.get('/integrations/recruitment/catalog', async (_request, response) => {
+  try {
+    const [targets, sources, mapped] = await Promise.all([
+      query(`SELECT object_type, target_id, slug, name, parent_target_id, enabled, refreshed_at FROM recruitment_catalog_cache ORDER BY object_type, name`),
+      query(`SELECT 'DOMAIN'::text AS object_type, id AS questiondesk_id, slug, name, NULL::uuid AS parent_id FROM domains WHERE enabled
+        UNION ALL SELECT 'SUBDOMAIN', id, slug, name, domain_id FROM subdomains WHERE enabled ORDER BY object_type, name`),
+      query(`SELECT object_type, questiondesk_id, recruitment_id FROM recruitment_catalog_mappings WHERE active`),
+    ]);
+    response.json({ data: { targets: targets.rows, sources: sources.rows, mappings: mapped.rows } });
+  } catch {
+    response.status(503).json({ error: { code: 'RECRUITMENT_CATALOG_UNAVAILABLE', message: 'Taxonomy mappings could not be loaded.' } });
+  }
+});
+
+router.put('/integrations/recruitment/mappings', async (request, response) => {
+  const parsed = z.object({ object_type: z.enum(['DOMAIN', 'SUBDOMAIN']), questiondesk_id: z.uuid(), recruitment_id: z.string().min(1).max(200) }).safeParse(request.body);
+  if (!parsed.success) return validationError(response, parsed.error);
+  try {
+    const saved = await inTransaction(async (client) => {
+      const target = await client.query<{ name: string }>(`SELECT name FROM recruitment_catalog_cache WHERE object_type = $1 AND target_id = $2 AND enabled`, [parsed.data.object_type, parsed.data.recruitment_id]);
+      if (!target.rows[0]) throw new AdminFailure(422, 'RECRUITMENT_TARGET_INVALID', 'Choose an enabled target from the refreshed catalog.');
+      const sourceTable = parsed.data.object_type === 'DOMAIN' ? 'domains' : 'subdomains';
+      const source = await client.query(`SELECT id FROM ${sourceTable} WHERE id = $1 AND enabled`, [parsed.data.questiondesk_id]);
+      if (!source.rowCount) throw new AdminFailure(422, 'QUESTIONDESK_SOURCE_INVALID', 'Choose an enabled QuestionDesk taxonomy item.');
+      await client.query(`INSERT INTO recruitment_catalog_mappings (object_type, questiondesk_id, recruitment_id, target_label, created_by)
+        VALUES ($1, $2, $3, $4, $5) ON CONFLICT (object_type, questiondesk_id) DO UPDATE
+        SET recruitment_id = EXCLUDED.recruitment_id, target_label = EXCLUDED.target_label, active = true, updated_at = now()`,
+        [parsed.data.object_type, parsed.data.questiondesk_id, parsed.data.recruitment_id, target.rows[0].name, request.auth!.userId]);
+      await audit(client, request.auth!, 'RECRUITMENT_TAXONOMY_MAPPED', 'RECRUITMENT_MAPPING', parsed.data.questiondesk_id, parsed.data);
+      return { ...parsed.data, target_label: target.rows[0].name };
+    });
+    response.json({ data: saved });
+  } catch (error) { sendAdminFailure(response, error, 'The taxonomy mapping could not be saved.'); }
+});
+
+router.delete('/integrations/recruitment/mappings/:type/:id', async (request, response) => {
+  const type = request.params.type;
+  if (type !== 'DOMAIN' && type !== 'SUBDOMAIN') return sendError(response, 422, 'INVALID_MAPPING_TYPE', 'Choose DOMAIN or SUBDOMAIN.');
+  if (!z.uuid().safeParse(request.params.id).success) return sendError(response, 422, 'INVALID_MAPPING_ID', 'The source taxonomy ID is invalid.');
+  try {
+    await inTransaction(async (client) => {
+      await client.query(`UPDATE recruitment_catalog_mappings SET active = false, updated_at = now() WHERE object_type = $1 AND questiondesk_id = $2`, [type, request.params.id]);
+      await audit(client, request.auth!, 'RECRUITMENT_TAXONOMY_UNMAPPED', 'RECRUITMENT_MAPPING', request.params.id!, { object_type: type });
+    });
+    response.status(204).end();
+  } catch { response.status(503).json({ error: { code: 'RECRUITMENT_MAPPING_FAILED', message: 'The mapping could not be removed.' } }); }
+});
+
+router.post('/integrations/recruitment/dry-run', async (request, response) => {
+  const parsed = recruitmentSelectionSchema.safeParse(request.body);
+  if (!parsed.success) return validationError(response, parsed.error);
+  try {
+    const selection = await loadRecruitmentImportSelection(databasePool!, { rounds: parsed.data.rounds, questionIds: parsed.data.question_ids, limit: parsed.data.limit });
+    response.json({ data: { eligible_question_ids: selection.identities.map((item) => item.questionId), eligible_count: selection.items.length,
+      excluded_count: selection.excluded.length, excluded: selection.excluded, estimated_bytes: Buffer.byteLength(canonicalJson(selection.items)) } });
+  } catch { response.status(503).json({ error: { code: 'RECRUITMENT_DRY_RUN_FAILED', message: 'The export preview could not be created.' } }); }
+});
+
+router.post('/integrations/recruitment/sync-jobs', async (request, response) => {
+  if (!recruitmentIntegrationEnabled()) return sendError(response, 409, 'RECRUITMENT_INTEGRATION_DISABLED', 'Enable the Recruitment integration in the API environment first.');
+  if (!recruitmentIntegrationConfigured()) return sendError(response, 409, 'RECRUITMENT_CREDENTIAL_MISSING', 'Configure the Recruitment API URL and token on the API server.');
+  const parsed = recruitmentSelectionSchema.safeParse(request.body);
+  if (!parsed.success) return validationError(response, parsed.error);
+  try {
+    const selected = await loadRecruitmentImportSelection(databasePool!, { rounds: parsed.data.rounds, questionIds: parsed.data.question_ids, limit: parsed.data.limit });
+    if (parsed.data.question_ids.length && (selected.identities.length !== parsed.data.question_ids.length || selected.excluded.length))
+      return sendError(response, 422, 'SELECTION_CONTAINS_INELIGIBLE_QUESTIONS', 'Every explicitly selected question must be approved, current, mapped, and integration-ready. Review the dry run.');
+    if (!selected.items.length) return sendError(response, 422, 'NO_ELIGIBLE_QUESTIONS', 'No eligible questions were found for this sync.');
+    const sourceBatchId = randomUUID();
+    const payload = { schema_version: 1 as const, source: 'questiondesk' as const, source_batch_id: sourceBatchId, created_at: new Date().toISOString(), items: selected.items };
+    const parsedPayload = validateRecruitmentBatchPayload(payload);
+    if (!parsedPayload.success) return sendError(response, 422, 'INVALID_EXPORT_PAYLOAD', 'The selected questions do not satisfy the integration contract.');
+    const body = canonicalJson(parsedPayload.data);
+    if (Buffer.byteLength(body) > 2 * 1024 * 1024) return sendError(response, 413, 'BATCH_TOO_LARGE', 'This batch exceeds 2 MiB; select fewer questions.');
+    const digest = payloadDigest(parsedPayload.data);
+    const job = await inTransaction(async (client) => {
+      const inserted = await client.query<{ id: string }>(`INSERT INTO recruitment_sync_jobs (source_batch_id, environment, status, request_payload, request_digest, item_count, created_by)
+        VALUES ($1, $2, 'QUEUED', $3::jsonb, $4, $5, $6) RETURNING id`,
+        [sourceBatchId, process.env.RECRUITMENT_ENVIRONMENT ?? process.env.NODE_ENV ?? 'development', body, digest, selected.items.length, request.auth!.userId]);
+      const id = inserted.rows[0]!.id;
+      for (const identity of selected.identities) await client.query(`INSERT INTO recruitment_sync_items (job_id, question_id, revision_id, item_index, status) VALUES ($1, $2, $3, $4, 'QUEUED')`, [id, identity.questionId, identity.revisionId, identity.itemIndex]);
+      await audit(client, request.auth!, 'RECRUITMENT_SYNC_QUEUED', 'RECRUITMENT_SYNC_JOB', id, { sourceBatchId, count: selected.items.length, digest });
+      return { id };
+    });
+    response.status(202).json({ data: { job_id: job.id, source_batch_id: sourceBatchId, selected_count: selected.items.length } });
+  } catch { response.status(503).json({ error: { code: 'RECRUITMENT_SYNC_QUEUE_FAILED', message: 'The immutable sync job could not be queued.' } }); }
+});
+
+router.get('/integrations/recruitment/sync-jobs/:id', async (request, response) => {
+  try {
+    const [job, items] = await Promise.all([
+      query(`SELECT id, source_batch_id, environment, status, request_digest, item_count, last_error_code, last_error_detail, attempts, next_attempt_at, created_at, updated_at FROM recruitment_sync_jobs WHERE id = $1`, [request.params.id]),
+      query(`SELECT item_index, question_id, revision_id, status, target_item_id, error_code, error_detail FROM recruitment_sync_items WHERE job_id = $1 ORDER BY item_index`, [request.params.id]),
+    ]);
+    if (!job.rows[0]) return sendError(response, 404, 'RECRUITMENT_JOB_NOT_FOUND', 'Sync job not found.');
+    response.json({ data: { ...job.rows[0], items: items.rows } });
+  } catch { response.status(503).json({ error: { code: 'RECRUITMENT_JOB_UNAVAILABLE', message: 'Sync job details could not be loaded.' } }); }
+});
+
+router.post('/integrations/recruitment/sync-jobs/:id/retry', async (request, response) => {
+  try {
+    const updated = await inTransaction(async (client) => {
+      const result = await client.query(`UPDATE recruitment_sync_jobs SET status = 'QUEUED', attempts = 0, last_error_code = NULL, last_error_detail = NULL, next_attempt_at = now(), updated_at = now()
+        WHERE id = $1 AND status = 'FAILED' RETURNING id, source_batch_id`, [request.params.id]);
+      if (!result.rows[0]) throw new AdminFailure(409, 'RECRUITMENT_JOB_NOT_RETRYABLE', 'Only failed or rejected jobs can be retried.');
+      await audit(client, request.auth!, 'RECRUITMENT_SYNC_RETRIED', 'RECRUITMENT_SYNC_JOB', request.params.id!, {});
+      return result.rows[0];
+    });
+    response.json({ data: updated });
+  } catch (error) { sendAdminFailure(response, error, 'Sync job could not be retried.'); }
+});
+
+router.post('/integrations/recruitment/withdrawals', async (request, response) => {
+  const parsed = z.object({ source_question_id: z.uuid(), scope: z.enum(['QUESTION', 'REVISION']), source_revision_id: z.uuid().nullable().optional(), reason: z.string().trim().min(5).max(1000) }).superRefine((value, ctx) => {
+    if ((value.scope === 'REVISION') !== Boolean(value.source_revision_id)) ctx.addIssue({ code: 'custom', path: ['source_revision_id'], message: 'A revision ID is required only for revision withdrawals.' });
+  }).safeParse(request.body);
+  if (!parsed.success) return validationError(response, parsed.error);
+  if (!recruitmentIntegrationConfigured()) return sendError(response, 409, 'RECRUITMENT_CREDENTIAL_MISSING', 'Configure the Recruitment API URL and token on the API server.');
+  try {
+    const created = await inTransaction(async (client) => {
+      const inserted = await client.query<{ id: string; source_operation_id: string }>(`INSERT INTO recruitment_withdrawal_jobs (source_question_id, scope, source_revision_id, reason, request_digest, status, created_by)
+        VALUES ($1, $2, $3, $4, $5, 'QUEUED', $6) RETURNING id, source_operation_id`,
+        [parsed.data.source_question_id, parsed.data.scope, parsed.data.source_revision_id ?? null, parsed.data.reason, payloadDigest(parsed.data), request.auth!.userId]);
+      await audit(client, request.auth!, 'RECRUITMENT_WITHDRAWAL_QUEUED', 'RECRUITMENT_WITHDRAWAL_JOB', inserted.rows[0]!.id, { scope: parsed.data.scope, sourceQuestionId: parsed.data.source_question_id });
+      return inserted.rows[0]!;
+    });
+    response.status(202).json({ data: { job_id: created.id, operation_id: created.source_operation_id } });
+  } catch { response.status(503).json({ error: { code: 'RECRUITMENT_WITHDRAWAL_FAILED', message: 'The withdrawal could not be queued.' } }); }
+});
+
 router.get('/integrations/sheets', async (_request, response) => {
   try {
     const result = await query(
@@ -1453,12 +1668,13 @@ router.post('/integrations/sheets/test', async (request, response) => {
         round1Tab: integration.round1_tab,
       },
     });
-  } catch {
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'Unknown error';
+    console.error('Google Sheets connection test failed:', detail);
     response.status(502).json({
       error: {
         code: 'SHEETS_CONNECTION_FAILED',
-        message:
-          'The service account could not read the spreadsheet or one of its configured tabs. Check the spreadsheet ID, tab names, and sharing permissions.',
+        message: `Google Sheets connection failed: ${detail}`,
       },
     });
   }

@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import {
   Check,
-  ChevronsLeft,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   House,
   Layers3,
@@ -87,15 +88,17 @@ export function useSidebarCollapse() {
 export function SidebarCollapseControl({
   collapsed,
   onToggle,
+  children,
 }: {
   collapsed: boolean;
   onToggle: () => void;
+  children: ReactNode;
 }) {
-  const label = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  const label = collapsed ? 'Show sidebar' : 'Hide sidebar';
 
   return (
     <button
-      className="sidebar-collapse-toggle"
+      className="brand sidebar-brand-toggle"
       type="button"
       data-collapsed={collapsed}
       aria-label={label}
@@ -104,7 +107,10 @@ export function SidebarCollapseControl({
       aria-expanded={!collapsed}
       onClick={onToggle}
     >
-      <ChevronsLeft size={18} />
+      {children}
+      <span className="sidebar-toggle-indicator" aria-hidden="true">
+        {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
+      </span>
     </button>
   );
 }
@@ -219,20 +225,19 @@ export function PortalLayout({
 
       <aside id="main-sidebar" className="sidebar">
         <div className="sidebar-header">
-          <a className="brand" href="/dashboard" title="My workspace">
+          <SidebarCollapseControl
+            collapsed={sidebar.collapsed}
+            onToggle={sidebar.toggle}
+          >
             <GdgMark />
             <span className="brand-copy">
               <strong>Google Developers</strong>
               <small>GDG Recruitment</small>
             </span>
-          </a>
-          <SidebarCollapseControl
-            collapsed={sidebar.collapsed}
-            onToggle={sidebar.toggle}
-          />
+          </SidebarCollapseControl>
         </div>
 
-        <div className="workspace-label">Recruitment 2026</div>
+        <div className="workspace-label">Question Portal</div>
 
         <nav className="main-nav" aria-label="Platform sections">
           <a

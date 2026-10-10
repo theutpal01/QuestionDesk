@@ -8,7 +8,6 @@ import {
   Eye,
   FileText,
   House,
-  Image as ImageIcon,
   Layers3,
   LogOut,
   Save,
@@ -51,24 +50,12 @@ type UploadState = {
   message?: string;
 };
 
-const initialOptions: Option[] = [
-  {
+function createBlankOptions(): Option[] {
+  return Array.from({ length: 4 }, () => ({
     id: crypto.randomUUID(),
-    text: 'A data structure that follows First In, First Out (FIFO)',
-  },
-  {
-    id: crypto.randomUUID(),
-    text: 'A data structure that follows Last In, First Out (LIFO)',
-  },
-  {
-    id: crypto.randomUUID(),
-    text: 'A data structure that stores key-value pairs',
-  },
-  {
-    id: crypto.randomUUID(),
-    text: 'A data structure that always stays sorted',
-  },
-];
+    text: '',
+  }));
+}
 
 type AuthenticatedUser = { id: string; email: string; displayName: string };
 type UserRole = { role: string; scope: string; subdomainId: string | null };
@@ -138,8 +125,10 @@ function formatPolicyDate(value: string, timezone: string) {
 
 export function CandidatePreview({
   question,
+  emptyOptionIds = [],
 }: {
   question: CandidateQuestion;
+  emptyOptionIds?: string[];
 }) {
   return (
     <article
@@ -152,7 +141,7 @@ export function CandidatePreview({
           <Clock3 size={16} /> {question.durationSeconds} sec
         </span>
       </div>
-      <h2>{question.title || 'Your question title'}</h2>
+      <h2>{question.title || 'Untitled question'}</h2>
       {question.prompt ? (
         <MarkdownContent
           value={question.prompt}
@@ -187,36 +176,44 @@ export function CandidatePreview({
         </div>
       )}
       {question.type === 'mcq' ? (
-        <fieldset className="answer-options">
-          <legend className="sr-only">Answer choices</legend>
-          {question.options.map((option, index) => (
-            <div className="answer-option" key={option.id}>
-              <span
-                className={`option-marker ${question.answerMode === 'multiple' ? 'multiple-answer-marker' : ''}`}
-                aria-hidden="true"
-              >
-                {question.answerMode === 'multiple' ? '□' : '○'}
-              </span>
-              <span className="answer-option-content">
-                {option.text && (
-                  <MarkdownContent
-                    value={option.text}
-                    className="option-markdown markdown-content"
-                  />
-                )}
-                {option.image && (
-                  <img
-                    className="option-image"
-                    src={option.image.url}
-                    alt={option.image.altText}
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
-                  />
-                )}
-              </span>
-            </div>
-          ))}
-        </fieldset>
+        question.options.some((option) => !emptyOptionIds.includes(option.id)) ? (
+          <fieldset className="answer-options">
+            <legend className="sr-only">Answer choices</legend>
+            {question.options
+              .filter((option) => !emptyOptionIds.includes(option.id))
+              .map((option, index) => (
+                <div className="answer-option" key={option.id}>
+                  <span
+                    className={`option-marker ${question.answerMode === 'multiple' ? 'multiple-answer-marker' : ''}`}
+                    aria-hidden="true"
+                  >
+                    {question.answerMode === 'multiple' ? '□' : '○'}
+                  </span>
+                  <span className="answer-option-content">
+                    {option.text && (
+                      <MarkdownContent
+                        value={option.text}
+                        className="option-markdown markdown-content"
+                      />
+                    )}
+                    {option.image && (
+                      <img
+                        className="option-image"
+                        src={option.image.url}
+                        alt={option.image.altText}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                  </span>
+                </div>
+              ))}
+          </fieldset>
+        ) : (
+          <p className="sheet-prompt">
+            Answer choices will appear here as you add them.
+          </p>
+        )
       ) : question.type === 'coding' ? (
         <div className="code-preview">
           <div className="code-head">
@@ -336,24 +333,17 @@ export function AuthoringPage() {
     Array<{ slug: string; name: string; domain_slug: string }>
   >([]);
   const [type, setType] = useState<'mcq' | 'coding' | 'written'>('mcq');
-  const [title, setTitle] = useState('Queue fundamentals');
-  const [prompt, setPrompt] = useState(
-    'Which statement best describes how a queue organizes the items it stores?',
-  );
-  const [options, setOptions] = useState(initialOptions);
-  const [correct, setCorrect] = useState(initialOptions[0]!.id);
-  const [correctOptions, setCorrectOptions] = useState<string[]>([
-    initialOptions[0]!.id,
-  ]);
+  const [title, setTitle] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [options, setOptions] = useState<Option[]>(createBlankOptions);
+  const [correctOptions, setCorrectOptions] = useState<string[]>([]);
   const [answerMode, setAnswerMode] = useState<'single' | 'multiple'>('single');
   const [allowedMcqModes, setAllowedMcqModes] = useState<
     Record<'r0' | 'r1', Array<'single' | 'multiple'>>
   >({ r0: ['single', 'multiple'], r1: ['single', 'multiple'] });
-  const [explanation, setExplanation] = useState(
-    'A queue processes the first item added before later items, following the FIFO principle.',
-  );
+  const [explanation, setExplanation] = useState('');
   const [source, setSource] = useState('');
-  const [tags, setTags] = useState('data structures, queues');
+  const [tags, setTags] = useState('');
   const [duration, setDuration] = useState(45);
   const [language, setLanguage] = useState('Python');
   const [codeLanguage, setCodeLanguage] = useState('Python');
@@ -553,7 +543,6 @@ export function AuthoringPage() {
             setOptions(loaded.options);
             setAnswerMode(loaded.answerMode);
             setCorrectOptions(loaded.correctOptionIds);
-            setCorrect(loaded.correctOptionIds[0]!);
             setExplanation(loaded.explanation);
           }
           if (loaded.type === 'coding') {
@@ -868,10 +857,7 @@ export function AuthoringPage() {
               text,
               ...(image ? { image } : {}),
             })),
-            correctOptionIds:
-              answerMode === 'single'
-                ? [correctOptions[0] ?? correct]
-                : correctOptions,
+            correctOptionIds: correctOptions,
             explanation,
           }
         : type === 'coding'
@@ -915,7 +901,6 @@ export function AuthoringPage() {
     codeBlock,
     codeLanguage,
     options,
-    correct,
     explanation,
     language,
     constraints,
@@ -1290,20 +1275,18 @@ export function AuthoringPage() {
       )}
       <aside id="main-sidebar" className="sidebar" aria-label="Main navigation">
         <div className="sidebar-header">
-          <div className="brand">
-            <GdgMark />
-            <span className="brand-copy">
-              <strong>Google Developers</strong>
-              <small>GDG Recruitment</small>
-            </span>
-          </div>
           <SidebarCollapseControl
             collapsed={sidebar.collapsed}
             onToggle={sidebar.toggle}
-          />
+          >
+            <GdgMark />
+            <span className="brand-copy">
+              <strong>GDG Recruitment</strong>
+            </span>
+          </SidebarCollapseControl>
         </div>
 
-        <div className="workspace-label">Recruitment 2026</div>
+        <div className="workspace-label">Question Portal</div>
 
         <nav className="main-nav" aria-label="Platform sections">
           <a
@@ -1834,8 +1817,6 @@ export function AuthoringPage() {
                     });
                   }}
                 />
-                {/* <p className="public-image-note"><ImageIcon size={15} /> ImgBB links are public. Upload only candidate-facing images, never answer keys or private review material.</p> */}
-
                 {type === 'mcq' && (
                   <fieldset className="option-editor">
                     <legend>
@@ -1857,15 +1838,8 @@ export function AuthoringPage() {
                             'single' | 'multiple';
                           markDraftEdited();
                           setAnswerMode(mode);
-                          if (mode === 'multiple' && correctOptions.length < 2)
-                            setCorrectOptions([
-                              ...correctOptions,
-                              options.find(
-                                (option) => !correctOptions.includes(option.id),
-                              )?.id ?? options[1]!.id,
-                            ]);
                           if (mode === 'single')
-                            setCorrectOptions([correctOptions[0] ?? correct]);
+                            setCorrectOptions((current) => current.slice(0, 1));
                         }}
                       >
                         <option
@@ -1899,7 +1873,6 @@ export function AuthoringPage() {
                               onChange={() => {
                                 markDraftEdited();
                                 if (answerMode === 'single') {
-                                  setCorrect(option.id);
                                   setCorrectOptions([option.id]);
                                 } else
                                   setCorrectOptions((current) =>
@@ -2288,7 +2261,12 @@ export function AuthoringPage() {
               <div
                 className={`candidate-preview-viewport${previewLayout === 'fit' ? ' fit-width' : ''}`}
               >
-                <CandidatePreview question={candidateQuestion} />
+                <CandidatePreview
+                  question={candidateQuestion}
+                  emptyOptionIds={options
+                    .filter((option) => !option.text.trim() && !option.image)
+                    .map((option) => option.id)}
+                />
               </div>
               <div className="privacy-footnote">
                 <ShieldCheck size={17} />

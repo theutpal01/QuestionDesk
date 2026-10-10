@@ -80,7 +80,12 @@ type MemberPolicy = {
 };
 type QuestionDomain = { slug: string; name: string; category: string };
 type QuestionHistory = {
-  revisions: Array<{ id: string; revision_number: number }>;
+  revisions: Array<{
+    id: string;
+    revision_number: number;
+    edit_source: string;
+    created_at: string;
+  }>;
   actions: Array<{
     id: string;
     revision_id: string;
@@ -372,6 +377,7 @@ export function AuthoringPage() {
   const [memberPolicies, setMemberPolicies] = useState<MemberPolicy[]>([]);
   const [questionId, setQuestionId] = useState<string>();
   const [questionStatus, setQuestionStatus] = useState<string>();
+  const [adminCorrectionDraft, setAdminCorrectionDraft] = useState(false);
   const [questionHistory, setQuestionHistory] =
     useState<QuestionHistory | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -497,6 +503,7 @@ export function AuthoringPage() {
               round: 'R0' | 'R1' | 'r0' | 'r1';
               version: number;
               status: string;
+              currentEditSource: string;
               domainSlug: string;
               candidate: CandidateQuestion;
               editor: QuestionContent;
@@ -508,6 +515,9 @@ export function AuthoringPage() {
           questionVersionRef.current = detail.data.version;
           setQuestionId(detail.data.id);
           setQuestionStatus(detail.data.status);
+          setAdminCorrectionDraft(
+            detail.data.currentEditSource === 'ADMIN_CORRECTION',
+          );
           setQuestionVersion(detail.data.version);
           void refreshQuestionHistory(detail.data.id);
           setRound(detail.data.round.toLowerCase() as 'r0' | 'r1');
@@ -786,6 +796,9 @@ export function AuthoringPage() {
       submission.revision_id ? [submission.revision_id] : [],
     ) ?? []),
     ...(questionHistory?.actions.map((action) => action.revision_id) ?? []),
+    ...(questionHistory?.revisions
+      .filter((revision) => revision.edit_source === 'ADMIN_CORRECTION')
+      .map((revision) => revision.id) ?? []),
   ]);
   const importantRevisions =
     questionHistory?.revisions.filter((revision) =>
@@ -801,7 +814,14 @@ export function AuthoringPage() {
   const questionReadOnly = Boolean(
     questionId &&
     questionStatus !== 'DRAFT' &&
-    !questionStatus?.startsWith('CHANGES_REQUESTED_'),
+    !questionStatus?.startsWith('CHANGES_REQUESTED_') &&
+    !(
+      auth.status === 'signed_in' &&
+      auth.roles.some((role) =>
+        ['ADMIN', 'COMMUNITY_LEAD'].includes(role.role),
+      ) &&
+      questionStatus === 'APPROVED'
+    ),
   );
 
   useEffect(() => {
@@ -978,6 +998,15 @@ export function AuthoringPage() {
         lastSavedSnapshotRef.current = snapshot;
         setQuestionId(result.data.id);
         setQuestionVersion(version);
+        if (
+          auth.status === 'signed_in' &&
+          auth.roles.some((role) =>
+            ['ADMIN', 'COMMUNITY_LEAD'].includes(role.role),
+          ) &&
+          (questionStatus === 'APPROVED' || adminCorrectionDraft)
+        ) {
+          setAdminCorrectionDraft(true);
+        }
         setQuestionStatus('DRAFT');
         void refreshQuestionHistory(result.data.id);
         setIsDirty(latestDraftSnapshotRef.current !== snapshot);
@@ -1504,6 +1533,17 @@ export function AuthoringPage() {
                 <div className="question-flow-list">
                   {visibleRevisions.map((revision) => {
                     const events = [
+                      ...(revision.edit_source === 'ADMIN_CORRECTION'
+                        ? [
+                            {
+                              id: revision.id,
+                              created_at: revision.created_at,
+                              kind: 'revision',
+                              label: 'Administrator correction saved',
+                              feedback: null,
+                            },
+                          ]
+                        : []),
                       ...questionHistory.submissions
                         .filter(
                           (submission) =>
@@ -2162,36 +2202,45 @@ export function AuthoringPage() {
                   Draft and submit actions are unavailable for this question.
                 </p>
               ) : (
-                <div className="editor-actions">
-                  <button
-                    type="button"
-                    className="save-button"
-                    disabled={
-                      saveState === 'saving' ||
-                      saveState === 'submitting' ||
-                      hasUploadingImage
-                    }
-                    onClick={() => void saveDraft()}
-                  >
-                    <Save size={18} />{' '}
-                    {saveState === 'saving' ? 'Saving…' : 'Save draft'}
-                  </button>
-                  <button
-                    type="button"
-                    className="submit-button"
-                    disabled={
-                      saveState === 'saving' ||
-                      saveState === 'submitting' ||
-                      hasUploadingImage
-                    }
-                    onClick={confirmSubmitForReview}
-                  >
-                    {saveState === 'submitting'
-                      ? 'Submitting…'
-                      : 'Submit for review'}{' '}
-                    <ArrowRight size={18} />
-                  </button>
-                </div>
+                <>
+                  {adminCorrectionDraft && (
+                    <p className="question-readonly-note" role="status">
+                      This correction will go through review. The currently
+                      approved version stays published until the correction is
+                      approved.
+                    </p>
+                  )}
+                  <div className="editor-actions">
+                    <button
+                      type="button"
+                      className="save-button"
+                      disabled={
+                        saveState === 'saving' ||
+                        saveState === 'submitting' ||
+                        hasUploadingImage
+                      }
+                      onClick={() => void saveDraft()}
+                    >
+                      <Save size={18} />{' '}
+                      {saveState === 'saving' ? 'Saving…' : 'Save draft'}
+                    </button>
+                    <button
+                      type="button"
+                      className="submit-button"
+                      disabled={
+                        saveState === 'saving' ||
+                        saveState === 'submitting' ||
+                        hasUploadingImage
+                      }
+                      onClick={confirmSubmitForReview}
+                    >
+                      {saveState === 'submitting'
+                        ? 'Submitting…'
+                        : 'Submit for review'}{' '}
+                      <ArrowRight size={18} />
+                    </button>
+                  </div>
+                </>
               )}
             </section>
 

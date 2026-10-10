@@ -852,6 +852,7 @@ router.get('/:id', async (request, response) => {
             : row.status,
         version: row.version,
         currentRevisionId: row.current_revision_id,
+        currentEditSource: row.edit_source,
         publishedRevisionId:
           row.author_id === request.auth!.userId && !isAdmin(request.auth!)
             ? null
@@ -892,17 +893,44 @@ router.patch('/:id', async (request, response) => {
         subdomain: string | null;
         version: number;
         current_revision_id: string | null;
+        current_edit_source: string | null;
         published_revision_id: string | null;
         status: string;
       }>(
-        `SELECT q.author_id, q.type, q.round_id, q.domain_id, q.subdomain_id, q.status, d.slug AS domain_slug, sd.slug AS subdomain, q.version, q.current_revision_id, q.published_revision_id, rd.code AS round
+        `SELECT q.author_id, q.type, q.round_id, q.domain_id, q.subdomain_id, q.status, d.slug AS domain_slug, sd.slug AS subdomain, q.version, q.current_revision_id, current_revision.edit_source AS current_edit_source, q.published_revision_id, rd.code AS round
          FROM questions q JOIN rounds rd ON rd.id = q.round_id JOIN domains d ON d.id = q.domain_id LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
+         LEFT JOIN question_revisions current_revision ON current_revision.id = q.current_revision_id
          WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
         [request.params.id],
       );
       const question = current.rows[0];
-      if (!question || question.author_id !== request.auth!.userId) {
+      const adminCorrection = Boolean(
+        question &&
+          isAdmin(request.auth!) &&
+          (question.status === 'APPROVED' ||
+            (question.current_edit_source === 'ADMIN_CORRECTION' &&
+              ['DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN'].includes(
+                question.status,
+              ))),
+      );
+      if (
+        !question ||
+        (question.author_id !== request.auth!.userId && !adminCorrection)
+      ) {
         throw new ApiFailure(404, 'QUESTION_NOT_FOUND', 'Question not found.');
+      }
+      if (
+        question.author_id === request.auth!.userId &&
+        !['DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN'].includes(
+          question.status,
+        ) &&
+        !adminCorrection
+      ) {
+        throw new ApiFailure(
+          409,
+          'QUESTION_NOT_EDITABLE',
+          'Only drafts and approved questions being corrected by an administrator can be edited.',
+        );
       }
       if (question.version !== expectedVersion)
         throw new ApiFailure(
@@ -990,6 +1018,7 @@ router.patch('/:id', async (request, response) => {
         question.version + 1,
         draft.content,
         request.auth!.userId,
+        adminCorrection ? 'ADMIN_CORRECTION' : 'AUTHOR',
       );
       await client.query(
         `UPDATE review_assignments SET completed_at = now()
@@ -1053,13 +1082,23 @@ router.post('/:id/submit', async (request, response) => {
         version: number;
         current_revision_id: string | null;
         published_revision_id: string | null;
+        current_edit_source: string | null;
       }>(
-        `SELECT q.*, rd.code AS round FROM questions q JOIN rounds rd ON rd.id = q.round_id
+        `SELECT q.*, rd.code AS round, r.edit_source AS current_edit_source FROM questions q JOIN rounds rd ON rd.id = q.round_id
+         LEFT JOIN question_revisions r ON r.id = q.current_revision_id
          WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
         [request.params.id],
       );
       const question = selected.rows[0];
-      if (!question || question.author_id !== request.auth!.userId)
+      const adminCorrection = Boolean(
+        question &&
+          question.current_edit_source === 'ADMIN_CORRECTION' &&
+          isAdmin(request.auth!),
+      );
+      if (
+        !question ||
+        (question.author_id !== request.auth!.userId && !adminCorrection)
+      )
         throw new ApiFailure(404, 'QUESTION_NOT_FOUND', 'Question not found.');
       if (question.version !== body.data.expectedVersion)
         throw new ApiFailure(
@@ -1591,6 +1630,7 @@ async function writeRevision(
   revisionNumber: number,
   content: QuestionContent,
   actorId: string,
+  editSource: 'AUTHOR' | 'ADMIN_CORRECTION' = 'AUTHOR',
 ): Promise<string> {
   // Option rows have globally unique IDs, so each immutable revision needs fresh option IDs.
   // Keep the answer key and option records in sync with those new IDs.
@@ -1616,7 +1656,7 @@ async function writeRevision(
   const privatePayload = toPrivatePayload(revisionContent);
   const revision = await client.query<{ id: string }>(
     `INSERT INTO question_revisions (question_id, revision_number, title, prompt_markdown, difficulty, duration_seconds, tags, candidate_payload, private_payload, editor_payload, edit_source, created_by)
-     VALUES ($1, $2, $3, $4, $5::difficulty_level, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, 'AUTHOR', $11) RETURNING id`,
+     VALUES ($1, $2, $3, $4, $5::difficulty_level, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb, $11, $12) RETURNING id`,
     [
       questionId,
       revisionNumber,
@@ -1628,6 +1668,7 @@ async function writeRevision(
       JSON.stringify(candidate),
       JSON.stringify(privatePayload),
       JSON.stringify(revisionContent),
+      editSource,
       actorId,
     ],
   );
@@ -1981,6 +2022,7 @@ async function getReadableQuestion(
   difficulty: string;
   duration_seconds: number;
   tags: string[];
+  edit_source: string;
 } | null> {
   if (!z.uuid().safeParse(id).success) return null;
   const result = await query<{
@@ -2001,10 +2043,11 @@ async function getReadableQuestion(
     difficulty: string;
     duration_seconds: number;
     tags: string[];
+    edit_source: string;
   }>(
     `SELECT q.id, q.author_id, rd.code AS round, q.type, q.status, q.version, q.domain_id, d.slug AS domain_slug, q.current_revision_id, q.published_revision_id,
        sd.slug AS subdomain, r.candidate_payload, r.private_payload, r.editor_payload,
-       r.difficulty::text AS difficulty, r.duration_seconds, r.tags
+       r.difficulty::text AS difficulty, r.duration_seconds, r.tags, r.edit_source
      FROM questions q JOIN rounds rd ON rd.id = q.round_id
      JOIN domains d ON d.id = q.domain_id
      LEFT JOIN subdomains sd ON sd.id = q.subdomain_id

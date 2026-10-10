@@ -865,6 +865,16 @@ export function QuestionBankPage() {
                           Open editor
                         </a>
                       )}
+                      {view === 'approved' &&
+                        isAdmin &&
+                        selected.status === 'APPROVED' && (
+                          <a
+                            className="secondary-action"
+                            href={`/questions/${selected.id}`}
+                          >
+                            Edit question
+                          </a>
+                        )}
                     </div>
                     <CandidatePreview question={selected.candidate} />
                   </>

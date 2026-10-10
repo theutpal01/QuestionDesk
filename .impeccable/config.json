@@ -13,18 +13,14 @@
       {
         "rule": "side-tab",
         "value": "*",
-        "files": [
-          "apps/web/src/styles.css"
-        ],
+        "files": ["apps/web/src/styles.css"],
         "createdAt": "2026-10-09T14:16:33.665Z",
         "reason": "Markdown blockquotes use a conventional pale left rule; this 2px border is a semantic quote marker, not a card accent."
       },
       {
         "rule": "layout-transition",
         "value": "*",
-        "files": [
-          "apps/web/src/styles.css"
-        ],
+        "files": ["apps/web/src/styles.css"],
         "createdAt": "2026-10-09T20:13:34.703Z",
         "reason": "User requested the previous sidebar collapse animation; this intentional width, padding, and margin transition is scoped to the sidebar layout."
       }

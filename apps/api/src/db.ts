@@ -1,9 +1,15 @@
-import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
+import {
+  Pool,
+  type PoolClient,
+  type QueryResult,
+  type QueryResultRow,
+} from 'pg';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const localEnvPath = resolve(__dirname, '../../../.env');
-if (existsSync(localEnvPath) && typeof process.loadEnvFile === 'function') process.loadEnvFile(localEnvPath);
+if (existsSync(localEnvPath) && typeof process.loadEnvFile === 'function')
+  process.loadEnvFile(localEnvPath);
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -29,7 +35,9 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   return databasePool.query<T>(statement, [...values]);
 }
 
-export async function inTransaction<T>(work: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function inTransaction<T>(
+  work: (client: PoolClient) => Promise<T>,
+): Promise<T> {
   if (!databasePool) throw new Error('DATABASE_URL is not configured.');
   const client = await databasePool.connect();
   try {

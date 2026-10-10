@@ -7,32 +7,59 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 test('authenticated draft revision, scoped review, publication, and replacement preserve the prior bank revision', async () => {
   const databaseUrl = process.env.DATABASE_URL;
-  if (process.env.RUN_DATABASE_TESTS !== '1' || !databaseUrl || !new URL(databaseUrl).pathname.endsWith('_test')) {
-    throw new Error('Set RUN_DATABASE_TESTS=1 and use a DATABASE_URL whose database name ends in _test.');
+  if (
+    process.env.RUN_DATABASE_TESTS !== '1' ||
+    !databaseUrl ||
+    !new URL(databaseUrl).pathname.endsWith('_test')
+  ) {
+    throw new Error(
+      'Set RUN_DATABASE_TESTS=1 and use a DATABASE_URL whose database name ends in _test.',
+    );
   }
 
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 4 });
   const suffix = randomUUID();
   const port = '43180';
   const server = spawn(process.execPath, ['apps/api/dist/server.js'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: port }, stdio: 'inherit',
+    env: { ...process.env, HOST: '127.0.0.1', PORT: port },
+    stdio: 'inherit',
   });
   const baseUrl = `http://127.0.0.1:${port}/api/v1`;
   const sessions = new Map();
 
-  function sha256(value) { return createHash('sha256').update(value).digest(); }
-  async function seedUser(email, displayName, role, scope = 'NONE', domainId = null) {
+  function sha256(value) {
+    return createHash('sha256').update(value).digest();
+  }
+  async function seedUser(
+    email,
+    displayName,
+    role,
+    scope = 'NONE',
+    domainId = null,
+  ) {
     const inserted = await pool.query(
       'INSERT INTO users (email, email_verified, display_name) VALUES ($1, true, $2) RETURNING id',
       [email, displayName],
     );
     const userId = inserted.rows[0].id;
-    await pool.query('INSERT INTO membership_allowlist (email, enabled) VALUES ($1, true)', [email]);
+    await pool.query(
+      'INSERT INTO membership_allowlist (email, enabled) VALUES ($1, true)',
+      [email],
+    );
     if (role === 'MEMBER') {
-      await pool.query("INSERT INTO role_assignments (user_id, role, scope) VALUES ($1, 'MEMBER', 'NONE')", [userId]);
+      await pool.query(
+        "INSERT INTO role_assignments (user_id, role, scope) VALUES ($1, 'MEMBER', 'NONE')",
+        [userId],
+      );
     } else if (role === 'DOMAIN_LEAD') {
-      await pool.query('INSERT INTO role_assignments (user_id, role, scope, domain_id) VALUES ($1, $2::user_role, $3::review_scope, $4)', [userId, role, scope, domainId]);
-      await pool.query("INSERT INTO role_assignments (user_id, role, scope) VALUES ($1, 'MEMBER', 'NONE')", [userId]);
+      await pool.query(
+        'INSERT INTO role_assignments (user_id, role, scope, domain_id) VALUES ($1, $2::user_role, $3::review_scope, $4)',
+        [userId, role, scope, domainId],
+      );
+      await pool.query(
+        "INSERT INTO role_assignments (user_id, role, scope) VALUES ($1, 'MEMBER', 'NONE')",
+        [userId],
+      );
     }
     const sessionToken = `session-${randomUUID()}`;
     const csrfToken = `csrf-${randomUUID()}`;
@@ -47,33 +74,69 @@ test('authenticated draft revision, scoped review, publication, and replacement 
   function requestAs(email, path, init = {}) {
     const session = sessions.get(email);
     const headers = new Headers(init.headers);
-    headers.set('cookie', `gdg_session=${session.sessionToken}; gdg_csrf=${session.csrfToken}`);
+    headers.set(
+      'cookie',
+      `gdg_session=${session.sessionToken}; gdg_csrf=${session.csrfToken}`,
+    );
     if (init.body) headers.set('content-type', 'application/json');
-    if (!['GET', 'HEAD'].includes(init.method ?? 'GET')) headers.set('x-csrf-token', session.csrfToken);
+    if (!['GET', 'HEAD'].includes(init.method ?? 'GET'))
+      headers.set('x-csrf-token', session.csrfToken);
     return fetch(`${baseUrl}${path}`, { ...init, headers });
   }
-  async function json(response) { return response.json(); }
+  async function json(response) {
+    return response.json();
+  }
 
   try {
     const adminEmail = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
-    assert.ok(adminEmail, 'CI must provision the initial administrator before this test.');
+    assert.ok(
+      adminEmail,
+      'CI must provision the initial administrator before this test.',
+    );
     const admin = await pool.query(
       `SELECT u.id FROM users u JOIN membership_allowlist a ON a.email = u.email_normalized AND a.enabled
-       JOIN role_assignments r ON r.user_id = u.id AND r.role = 'ADMIN' WHERE u.email_normalized = $1`, [adminEmail],
+       JOIN role_assignments r ON r.user_id = u.id AND r.role = 'ADMIN' WHERE u.email_normalized = $1`,
+      [adminEmail],
     );
-    assert.ok(admin.rows[0], 'Bootstrap administrator should be present and allowlisted.');
+    assert.ok(
+      admin.rows[0],
+      'Bootstrap administrator should be present and allowlisted.',
+    );
     const adminUserId = admin.rows[0].id;
     const leadEmail = `lead-${suffix}@example.test`;
     const secondLeadEmail = `second-lead-${suffix}@example.test`;
     const outOfScopeLeadEmail = `other-scope-lead-${suffix}@example.test`;
     const memberEmail = `member-${suffix}@example.test`;
-    const technical = await pool.query("SELECT id FROM domains WHERE slug = 'technical'");
+    const technical = await pool.query(
+      "SELECT id FROM domains WHERE slug = 'technical'",
+    );
     assert.ok(technical.rows[0], 'Catalog seed must include Technical domain.');
-    await seedUser(leadEmail, 'Workflow Lead', 'DOMAIN_LEAD', 'R0_GENERAL', technical.rows[0].id);
-    await seedUser(secondLeadEmail, 'Second Workflow Lead', 'DOMAIN_LEAD', 'R0_GENERAL', technical.rows[0].id);
-    const outOfScopeLeadId = await seedUser(outOfScopeLeadEmail, 'Out-of-scope Lead', 'MEMBER');
-    const python = await pool.query("SELECT id, domain_id FROM subdomains WHERE slug = 'python'");
-    assert.ok(python.rows[0], 'Catalog seed must include the Python subdomain.');
+    await seedUser(
+      leadEmail,
+      'Workflow Lead',
+      'DOMAIN_LEAD',
+      'R0_GENERAL',
+      technical.rows[0].id,
+    );
+    await seedUser(
+      secondLeadEmail,
+      'Second Workflow Lead',
+      'DOMAIN_LEAD',
+      'R0_GENERAL',
+      technical.rows[0].id,
+    );
+    const outOfScopeLeadId = await seedUser(
+      outOfScopeLeadEmail,
+      'Out-of-scope Lead',
+      'MEMBER',
+    );
+    const python = await pool.query(
+      "SELECT id, domain_id FROM subdomains WHERE slug = 'python'",
+    );
+    assert.ok(
+      python.rows[0],
+      'Catalog seed must include the Python subdomain.',
+    );
     await pool.query(
       "INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, 'DOMAIN_LEAD', 'R1_SUBDOMAIN', $2, $3)",
       [outOfScopeLeadId, python.rows[0].domain_id, python.rows[0].id],
@@ -87,10 +150,17 @@ test('authenticated draft revision, scoped review, publication, and replacement 
        VALUES ($1, $2, $3, now() + interval '1 hour')`,
       [sha256(adminSessionToken), sha256(adminCsrfToken), adminUserId],
     );
-    sessions.set(adminEmail, { sessionToken: adminSessionToken, csrfToken: adminCsrfToken, userId: adminUserId });
+    sessions.set(adminEmail, {
+      sessionToken: adminSessionToken,
+      csrfToken: adminCsrfToken,
+      userId: adminUserId,
+    });
     const round = await pool.query("SELECT id FROM rounds WHERE code = 'R0'");
     assert.ok(round.rows[0], 'Catalog seed must include Round 0.');
-    await pool.query("DELETE FROM contribution_policies WHERE round_id = $1 AND scope_type = 'ROUND'", [round.rows[0].id]);
+    await pool.query(
+      "DELETE FROM contribution_policies WHERE round_id = $1 AND scope_type = 'ROUND'",
+      [round.rows[0].id],
+    );
     await pool.query(
       `INSERT INTO contribution_policies
          (round_id, scope_type, timezone, min_count, counting_rule, late_submission_rule, revision_after_deadline_rule, created_by)
@@ -100,64 +170,203 @@ test('authenticated draft revision, scoped review, publication, and replacement 
 
     let ready = false;
     for (let attempt = 0; attempt < 40; attempt += 1) {
-      if (server.exitCode !== null) throw new Error(`API server exited before the integration workflow (code ${server.exitCode}).`);
+      if (server.exitCode !== null)
+        throw new Error(
+          `API server exited before the integration workflow (code ${server.exitCode}).`,
+        );
       try {
-        const response = await fetch(`http://127.0.0.1:${port}/api/v1/ready`, { signal: AbortSignal.timeout(1_000) });
+        const response = await fetch(`http://127.0.0.1:${port}/api/v1/ready`, {
+          signal: AbortSignal.timeout(1_000),
+        });
         const body = await json(response);
-        if (response.ok && body?.data?.schema === 'ready') { ready = true; break; }
-      } catch { /* Server is still starting. */ }
+        if (response.ok && body?.data?.schema === 'ready') {
+          ready = true;
+          break;
+        }
+      } catch {
+        /* Server is still starting. */
+      }
       await delay(250);
     }
-    assert.ok(ready, 'API should become ready with the migrated PostgreSQL database.');
+    assert.ok(
+      ready,
+      'API should become ready with the migrated PostgreSQL database.',
+    );
 
-    const design = await pool.query("SELECT id FROM domains WHERE slug = 'design'");
-    const roleUpdate = await requestAs(adminEmail, `/admin/users/${memberUserId}/roles`, {
-      method: 'PUT', body: JSON.stringify({ roles: [{ role: 'DOMAIN_LEAD', scope: 'R0_GENERAL', domainId: design.rows[0].id }] }),
-    });
-    assert.equal(roleUpdate.status, 200, 'Admin should be able to assign a domain-scoped Round 0 lead role.');
-    const savedRole = await pool.query('SELECT role, scope, domain_id FROM role_assignments WHERE user_id = $1 AND role = \'DOMAIN_LEAD\'', [memberUserId]);
-    assert.deepEqual(savedRole.rows, [{ role: 'DOMAIN_LEAD', scope: 'R0_GENERAL', domain_id: design.rows[0].id }]);
+    const design = await pool.query(
+      "SELECT id FROM domains WHERE slug = 'design'",
+    );
+    const roleUpdate = await requestAs(
+      adminEmail,
+      `/admin/users/${memberUserId}/roles`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          roles: [
+            {
+              role: 'DOMAIN_LEAD',
+              scope: 'R0_GENERAL',
+              domainId: design.rows[0].id,
+            },
+          ],
+        }),
+      },
+    );
+    assert.equal(
+      roleUpdate.status,
+      200,
+      'Admin should be able to assign a domain-scoped Round 0 lead role.',
+    );
+    const savedRole = await pool.query(
+      "SELECT role, scope, domain_id FROM role_assignments WHERE user_id = $1 AND role = 'DOMAIN_LEAD'",
+      [memberUserId],
+    );
+    assert.deepEqual(savedRole.rows, [
+      {
+        role: 'DOMAIN_LEAD',
+        scope: 'R0_GENERAL',
+        domain_id: design.rows[0].id,
+      },
+    ]);
 
     const memberMe = await requestAs(memberEmail, '/auth/me');
     assert.equal(memberMe.status, 200);
     assert.equal((await json(memberMe)).data.user.email, memberEmail);
 
     const optionIds = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
-    const unknownSubdomainResponse = await requestAs(memberEmail, '/questions', {
-      method: 'POST', body: JSON.stringify({ round: 'r1', domainSlug: 'technical', subdomainSlug: `missing-${suffix}`, content: {
-        type: 'mcq', title: 'Unconfigured subdomain', prompt: 'This should be rejected.', difficulty: 'MEDIUM', durationSeconds: 60,
-        tags: [], options: optionIds.map((id) => ({ id, text: 'Choice' })), answerMode: 'single', correctOptionIds: [optionIds[0]], explanation: '',
-      } }),
-    });
+    const unknownSubdomainResponse = await requestAs(
+      memberEmail,
+      '/questions',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          round: 'r1',
+          domainSlug: 'technical',
+          subdomainSlug: `missing-${suffix}`,
+          content: {
+            type: 'mcq',
+            title: 'Unconfigured subdomain',
+            prompt: 'This should be rejected.',
+            difficulty: 'MEDIUM',
+            durationSeconds: 60,
+            tags: [],
+            options: optionIds.map((id) => ({ id, text: 'Choice' })),
+            answerMode: 'single',
+            correctOptionIds: [optionIds[0]],
+            explanation: '',
+          },
+        }),
+      },
+    );
     assert.equal(unknownSubdomainResponse.status, 422);
-    assert.equal((await json(unknownSubdomainResponse)).error.code, 'INVALID_SUBDOMAIN');
+    assert.equal(
+      (await json(unknownSubdomainResponse)).error.code,
+      'INVALID_SUBDOMAIN',
+    );
     const invalidR0Settings = await requestAs(adminEmail, '/admin/rounds/R0', {
-      method: 'PUT', body: JSON.stringify({ enabled: true, mcqAnswerModes: ['single', 'multiple'], allowedTypes: ['MCQ', 'CODING'], eligibleSubdomainIds: [], minDurationSeconds: 1, maxDurationSeconds: 86400, openAt: null, closeAt: null, timezone: 'Asia/Kolkata' }),
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: true,
+        mcqAnswerModes: ['single', 'multiple'],
+        allowedTypes: ['MCQ', 'CODING'],
+        eligibleSubdomainIds: [],
+        minDurationSeconds: 1,
+        maxDurationSeconds: 86400,
+        openAt: null,
+        closeAt: null,
+        timezone: 'Asia/Kolkata',
+      }),
     });
     assert.equal(invalidR0Settings.status, 422);
-    const invalidRoundEligibility = await requestAs(adminEmail, '/admin/rounds/R1', {
-      method: 'PUT', body: JSON.stringify({ enabled: true, mcqAnswerModes: ['single', 'multiple'], allowedTypes: ['MCQ'], eligibleSubdomainIds: [randomUUID()], minDurationSeconds: 1, maxDurationSeconds: 86400, openAt: null, closeAt: null, timezone: 'Asia/Kolkata' }),
-    });
+    const invalidRoundEligibility = await requestAs(
+      adminEmail,
+      '/admin/rounds/R1',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: true,
+          mcqAnswerModes: ['single', 'multiple'],
+          allowedTypes: ['MCQ'],
+          eligibleSubdomainIds: [randomUUID()],
+          minDurationSeconds: 1,
+          maxDurationSeconds: 86400,
+          openAt: null,
+          closeAt: null,
+          timezone: 'Asia/Kolkata',
+        }),
+      },
+    );
     assert.equal(invalidRoundEligibility.status, 422);
-    assert.equal((await json(invalidRoundEligibility)).error.code, 'INVALID_ROUND_SUBDOMAINS');
+    assert.equal(
+      (await json(invalidRoundEligibility)).error.code,
+      'INVALID_ROUND_SUBDOMAINS',
+    );
     const mcqOnlyR1 = await requestAs(adminEmail, '/admin/rounds/R1', {
-      method: 'PUT', body: JSON.stringify({ enabled: true, mcqAnswerModes: ['single', 'multiple'], allowedTypes: ['MCQ'], eligibleSubdomainIds: [python.rows[0].id], minDurationSeconds: 120, maxDurationSeconds: 300, openAt: null, closeAt: null, timezone: 'Asia/Kolkata' }),
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: true,
+        mcqAnswerModes: ['single', 'multiple'],
+        allowedTypes: ['MCQ'],
+        eligibleSubdomainIds: [python.rows[0].id],
+        minDurationSeconds: 120,
+        maxDurationSeconds: 300,
+        openAt: null,
+        closeAt: null,
+        timezone: 'Asia/Kolkata',
+      }),
     });
     assert.equal(mcqOnlyR1.status, 200);
-    const configuredDurationBounds = await pool.query(`SELECT min_duration_seconds, max_duration_seconds FROM rounds WHERE code = 'R1'`);
-    assert.deepEqual(configuredDurationBounds.rows[0], { min_duration_seconds: 120, max_duration_seconds: 300 });
-    const invalidDurationRange = await requestAs(adminEmail, '/admin/rounds/R1', {
-      method: 'PUT', body: JSON.stringify({ enabled: true, mcqAnswerModes: ['single', 'multiple'], allowedTypes: ['MCQ'], eligibleSubdomainIds: [python.rows[0].id], minDurationSeconds: 301, maxDurationSeconds: 300, openAt: null, closeAt: null, timezone: 'Asia/Kolkata' }),
+    const configuredDurationBounds = await pool.query(
+      `SELECT min_duration_seconds, max_duration_seconds FROM rounds WHERE code = 'R1'`,
+    );
+    assert.deepEqual(configuredDurationBounds.rows[0], {
+      min_duration_seconds: 120,
+      max_duration_seconds: 300,
     });
+    const invalidDurationRange = await requestAs(
+      adminEmail,
+      '/admin/rounds/R1',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          enabled: true,
+          mcqAnswerModes: ['single', 'multiple'],
+          allowedTypes: ['MCQ'],
+          eligibleSubdomainIds: [python.rows[0].id],
+          minDurationSeconds: 301,
+          maxDurationSeconds: 300,
+          openAt: null,
+          closeAt: null,
+          timezone: 'Asia/Kolkata',
+        }),
+      },
+    );
     assert.equal(invalidDurationRange.status, 422);
     const tooShortQuestion = await requestAs(memberEmail, '/questions', {
-      method: 'POST', body: JSON.stringify({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'python', content: {
-        type: 'mcq', title: 'Below round duration', prompt: 'This duration is below the configured range.', difficulty: 'MEDIUM', durationSeconds: 60,
-        tags: [], options: optionIds.map((id) => ({ id, text: 'Choice' })), answerMode: 'single', correctOptionIds: [optionIds[0]], explanation: '',
-      } }),
+      method: 'POST',
+      body: JSON.stringify({
+        round: 'r1',
+        domainSlug: 'technical',
+        subdomainSlug: 'python',
+        content: {
+          type: 'mcq',
+          title: 'Below round duration',
+          prompt: 'This duration is below the configured range.',
+          difficulty: 'MEDIUM',
+          durationSeconds: 60,
+          tags: [],
+          options: optionIds.map((id) => ({ id, text: 'Choice' })),
+          answerMode: 'single',
+          correctOptionIds: [optionIds[0]],
+          explanation: '',
+        },
+      }),
     });
     assert.equal(tooShortQuestion.status, 422);
-    assert.equal((await json(tooShortQuestion)).error.code, 'DURATION_OUT_OF_RANGE');
+    assert.equal(
+      (await json(tooShortQuestion)).error.code,
+      'DURATION_OUT_OF_RANGE',
+    );
     const durationClient = await pool.connect();
     try {
       await durationClient.query('BEGIN');
@@ -171,54 +380,139 @@ test('authenticated draft revision, scoped review, publication, and replacement 
          VALUES ($1, 1, 'Database duration guard', 'Out of range', 'MEDIUM', 60, 'MIGRATION', $2)`,
         [invalidQuestion.rows[0].id, memberUserId],
       );
-      await assert.rejects(durationClient.query('SET CONSTRAINTS question_revision_duration_limits IMMEDIATE'), /outside the configured round limits/);
+      await assert.rejects(
+        durationClient.query(
+          'SET CONSTRAINTS question_revision_duration_limits IMMEDIATE',
+        ),
+        /outside the configured round limits/,
+      );
     } finally {
       await durationClient.query('ROLLBACK');
       durationClient.release();
     }
-    const candidateTaxonomy = await requestAs(memberEmail, '/questions/taxonomy');
-    assert.deepEqual((await json(candidateTaxonomy)).data.map((item) => item.slug), ['python']);
+    const candidateTaxonomy = await requestAs(
+      memberEmail,
+      '/questions/taxonomy',
+    );
+    assert.deepEqual(
+      (await json(candidateTaxonomy)).data.map((item) => item.slug),
+      ['python'],
+    );
     const disabledRoundType = await requestAs(memberEmail, '/questions', {
-      method: 'POST', body: JSON.stringify({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'python', content: {
-        type: 'coding', title: 'Disabled type question', prompt: 'This type is disabled for round one.', difficulty: 'MEDIUM', durationSeconds: 60,
-        tags: [], language: 'Python', constraints: '', sampleInput: '', sampleOutput: '', referenceSolution: '', rubric: '',
-      } }),
+      method: 'POST',
+      body: JSON.stringify({
+        round: 'r1',
+        domainSlug: 'technical',
+        subdomainSlug: 'python',
+        content: {
+          type: 'coding',
+          title: 'Disabled type question',
+          prompt: 'This type is disabled for round one.',
+          difficulty: 'MEDIUM',
+          durationSeconds: 60,
+          tags: [],
+          language: 'Python',
+          constraints: '',
+          sampleInput: '',
+          sampleOutput: '',
+          referenceSolution: '',
+          rubric: '',
+        },
+      }),
     });
     assert.equal(disabledRoundType.status, 422);
-    assert.equal((await json(disabledRoundType)).error.code, 'ROUND_TYPE_DISABLED');
+    assert.equal(
+      (await json(disabledRoundType)).error.code,
+      'ROUND_TYPE_DISABLED',
+    );
     const excludedSubdomain = await requestAs(memberEmail, '/questions', {
-      method: 'POST', body: JSON.stringify({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'frontend', content: {
-        type: 'mcq', title: 'Excluded subdomain question', prompt: 'This category is not eligible.', difficulty: 'MEDIUM', durationSeconds: 120,
-        tags: [], options: optionIds.map((id) => ({ id, text: 'Choice' })), answerMode: 'single', correctOptionIds: [optionIds[0]], explanation: '',
-      } }),
+      method: 'POST',
+      body: JSON.stringify({
+        round: 'r1',
+        domainSlug: 'technical',
+        subdomainSlug: 'frontend',
+        content: {
+          type: 'mcq',
+          title: 'Excluded subdomain question',
+          prompt: 'This category is not eligible.',
+          difficulty: 'MEDIUM',
+          durationSeconds: 120,
+          tags: [],
+          options: optionIds.map((id) => ({ id, text: 'Choice' })),
+          answerMode: 'single',
+          correctOptionIds: [optionIds[0]],
+          explanation: '',
+        },
+      }),
     });
     assert.equal(excludedSubdomain.status, 422);
-    assert.equal((await json(excludedSubdomain)).error.code, 'INVALID_SUBDOMAIN');
+    assert.equal(
+      (await json(excludedSubdomain)).error.code,
+      'INVALID_SUBDOMAIN',
+    );
     const closedR1Settings = await requestAs(adminEmail, '/admin/rounds/R1', {
-      method: 'PUT', body: JSON.stringify({ enabled: true, mcqAnswerModes: ['single', 'multiple'], allowedTypes: ['MCQ', 'CODING', 'WRITTEN'], eligibleSubdomainIds: [python.rows[0].id], minDurationSeconds: 1, maxDurationSeconds: 86400, openAt: null, closeAt: new Date(Date.now() - 60_000).toISOString(), timezone: 'Asia/Kolkata' }),
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: true,
+        mcqAnswerModes: ['single', 'multiple'],
+        allowedTypes: ['MCQ', 'CODING', 'WRITTEN'],
+        eligibleSubdomainIds: [python.rows[0].id],
+        minDurationSeconds: 1,
+        maxDurationSeconds: 86400,
+        openAt: null,
+        closeAt: new Date(Date.now() - 60_000).toISOString(),
+        timezone: 'Asia/Kolkata',
+      }),
     });
     assert.equal(closedR1Settings.status, 200);
     const closedRoundQuestion = await requestAs(memberEmail, '/questions', {
-      method: 'POST', body: JSON.stringify({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'python', content: {
-        type: 'coding', title: 'Closed round question', prompt: 'This is outside the round schedule.', difficulty: 'MEDIUM', durationSeconds: 60,
-        tags: [], language: 'Python', constraints: '', sampleInput: '', sampleOutput: '', referenceSolution: '', rubric: '',
-      } }),
+      method: 'POST',
+      body: JSON.stringify({
+        round: 'r1',
+        domainSlug: 'technical',
+        subdomainSlug: 'python',
+        content: {
+          type: 'coding',
+          title: 'Closed round question',
+          prompt: 'This is outside the round schedule.',
+          difficulty: 'MEDIUM',
+          durationSeconds: 60,
+          tags: [],
+          language: 'Python',
+          constraints: '',
+          sampleInput: '',
+          sampleOutput: '',
+          referenceSolution: '',
+          rubric: '',
+        },
+      }),
     });
     assert.equal(closedRoundQuestion.status, 409);
     assert.equal((await json(closedRoundQuestion)).error.code, 'ROUND_CLOSED');
     const content = {
-      type: 'mcq', title: 'Trace a Python function', prompt: 'What value is returned?',
-      difficulty: 'MEDIUM', durationSeconds: 90, tags: ['workflow-test'],
-      codeBlock: { language: 'Python', code: 'def total(values):\n    return sum(values)' },
+      type: 'mcq',
+      title: 'Trace a Python function',
+      prompt: 'What value is returned?',
+      difficulty: 'MEDIUM',
+      durationSeconds: 90,
+      tags: ['workflow-test'],
+      codeBlock: {
+        language: 'Python',
+        code: 'def total(values):\n    return sum(values)',
+      },
       options: optionIds.map((id, index) => ({ id, text: String(index + 1) })),
-      answerMode: 'single', correctOptionIds: [optionIds[2]], explanation: 'Private answer explanation',
+      answerMode: 'single',
+      correctOptionIds: [optionIds[2]],
+      explanation: 'Private answer explanation',
     };
     const createdResponse = await requestAs(memberEmail, '/questions', {
-      method: 'POST', body: JSON.stringify({ round: 'r0', domainSlug: 'technical', content }),
+      method: 'POST',
+      body: JSON.stringify({ round: 'r0', domainSlug: 'technical', content }),
     });
     const createdBody = await json(createdResponse);
     assert.equal(createdResponse.status, 201, JSON.stringify(createdBody));
-    const created = (await json(await requestAs(memberEmail, '/questions'))).data;
+    const created = (await json(await requestAs(memberEmail, '/questions')))
+      .data;
     assert.ok(created.length > 0);
     const questionId = created[0].id;
     const ownDashboardResponse = await requestAs(memberEmail, '/dashboard/me');
@@ -226,34 +520,76 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     const ownDashboard = (await json(ownDashboardResponse)).data;
     assert.equal(ownDashboard.metrics.total, 1);
     assert.equal(ownDashboard.metrics.drafts, 1);
-    assert.ok(ownDashboard.recentQuestions.some((item) => item.id === questionId));
-    const otherDashboardResponse = await requestAs(outOfScopeLeadEmail, '/dashboard/me');
+    assert.ok(
+      ownDashboard.recentQuestions.some((item) => item.id === questionId),
+    );
+    const otherDashboardResponse = await requestAs(
+      outOfScopeLeadEmail,
+      '/dashboard/me',
+    );
     assert.equal(otherDashboardResponse.status, 200);
     const otherDashboard = (await json(otherDashboardResponse)).data;
     assert.equal(otherDashboard.metrics.total, 0);
     assert.equal(otherDashboard.recentQuestions.length, 0);
 
-    const savedContent = { ...content, title: 'Trace a Python function (revision 2)' };
-    const saveResponse = await requestAs(memberEmail, `/questions/${questionId}`, {
-      method: 'PATCH', body: JSON.stringify({ round: 'r0', domainSlug: 'technical', content: savedContent, expectedVersion: 1 }),
-    });
+    const savedContent = {
+      ...content,
+      title: 'Trace a Python function (revision 2)',
+    };
+    const saveResponse = await requestAs(
+      memberEmail,
+      `/questions/${questionId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          round: 'r0',
+          domainSlug: 'technical',
+          content: savedContent,
+          expectedVersion: 1,
+        }),
+      },
+    );
     const saveBody = await json(saveResponse);
     assert.equal(saveResponse.status, 200, JSON.stringify(saveBody));
     const saved = saveBody.data;
     assert.equal(saved.version, 2);
 
-    const staleResponse = await requestAs(memberEmail, `/questions/${questionId}`, {
-      method: 'PATCH', body: JSON.stringify({ round: 'r0', domainSlug: 'technical', content: savedContent, expectedVersion: 1 }),
-    });
+    const staleResponse = await requestAs(
+      memberEmail,
+      `/questions/${questionId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          round: 'r0',
+          domainSlug: 'technical',
+          content: savedContent,
+          expectedVersion: 1,
+        }),
+      },
+    );
     assert.equal(staleResponse.status, 409);
-    assert.equal((await json(staleResponse)).error.code, 'STALE_QUESTION_VERSION');
+    assert.equal(
+      (await json(staleResponse)).error.code,
+      'STALE_QUESTION_VERSION',
+    );
 
-    await pool.query("DELETE FROM contribution_policies WHERE round_id = $1 AND scope_type = 'ROUND'", [round.rows[0].id]);
-    const unconfiguredPolicyResponse = await requestAs(memberEmail, `/questions/${questionId}/submit`, {
-      method: 'POST', body: JSON.stringify({ expectedVersion: 2 }),
-    });
+    await pool.query(
+      "DELETE FROM contribution_policies WHERE round_id = $1 AND scope_type = 'ROUND'",
+      [round.rows[0].id],
+    );
+    const unconfiguredPolicyResponse = await requestAs(
+      memberEmail,
+      `/questions/${questionId}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: 2 }),
+      },
+    );
     assert.equal(unconfiguredPolicyResponse.status, 409);
-    assert.equal((await json(unconfiguredPolicyResponse)).error.code, 'POLICY_NOT_CONFIGURED');
+    assert.equal(
+      (await json(unconfiguredPolicyResponse)).error.code,
+      'POLICY_NOT_CONFIGURED',
+    );
     await pool.query(
       `INSERT INTO contribution_policies
          (round_id, scope_type, timezone, min_count, counting_rule, late_submission_rule, revision_after_deadline_rule, created_by)
@@ -261,96 +597,233 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       [round.rows[0].id, adminUserId],
     );
 
-    const submitResponse = await requestAs(memberEmail, `/questions/${questionId}/submit`, {
-      method: 'POST', body: JSON.stringify({ expectedVersion: 2 }),
-    });
+    const submitResponse = await requestAs(
+      memberEmail,
+      `/questions/${questionId}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: 2 }),
+      },
+    );
     const submitBody = await json(submitResponse);
     assert.equal(submitResponse.status, 200, JSON.stringify(submitBody));
     const submitted = submitBody.data;
     assert.equal(submitted.status, 'PENDING_LEAD');
-    const reviewerDashboard = (await json(await requestAs(leadEmail, '/dashboard/me'))).data;
+    const reviewerDashboard = (
+      await json(await requestAs(leadEmail, '/dashboard/me'))
+    ).data;
     assert.equal(reviewerDashboard.reviewQueueCount, 1);
-    const progressResponse = await requestAs(memberEmail, '/questions/policies/me');
+    const progressResponse = await requestAs(
+      memberEmail,
+      '/questions/policies/me',
+    );
     assert.equal(progressResponse.status, 200);
-    const progress = (await json(progressResponse)).data.find((policy) => policy.round === 'R0');
+    const progress = (await json(progressResponse)).data.find(
+      (policy) => policy.round === 'R0',
+    );
     assert.equal(progress?.current_count, 1);
     assert.equal(progress?.submitted_count, 1);
     assert.equal(progress?.lead_approved_count, 0);
     assert.equal(progress?.fully_approved_count, 0);
 
-    const selfReview = await requestAs(memberEmail, `/questions/${questionId}/lead-review`, {
-      method: 'POST', body: JSON.stringify({ expectedRevisionId: saved.revisionId, decision: 'APPROVE' }),
-    });
+    const selfReview = await requestAs(
+      memberEmail,
+      `/questions/${questionId}/lead-review`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          expectedRevisionId: saved.revisionId,
+          decision: 'APPROVE',
+        }),
+      },
+    );
     assert.equal(selfReview.status, 403);
     assert.equal((await json(selfReview)).error.code, 'SELF_REVIEW_FORBIDDEN');
 
-    const outOfScopeReview = await requestAs(outOfScopeLeadEmail, `/questions/${questionId}/lead-review`, {
-      method: 'POST', body: JSON.stringify({ expectedRevisionId: saved.revisionId, decision: 'APPROVE' }),
-    });
-    assert.equal(outOfScopeReview.status, 403);
-    assert.equal((await json(outOfScopeReview)).error.code, 'REVIEW_SCOPE_FORBIDDEN');
-
-    const concurrentLeadReviews = await Promise.all([leadEmail, secondLeadEmail].map((email) => requestAs(email, `/questions/${questionId}/lead-review`, {
-      method: 'POST', body: JSON.stringify({ expectedRevisionId: saved.revisionId, decision: 'APPROVE' }),
-    })));
-    const concurrentLeadResults = await Promise.all(concurrentLeadReviews.map(async (response) => ({ status: response.status, body: await json(response) })));
-    assert.deepEqual(concurrentLeadResults.map((result) => result.status).sort(), [200, 409]);
-    assert.equal(concurrentLeadResults.find((result) => result.status === 200)?.body.data.status, 'PENDING_ADMIN');
-    assert.equal(concurrentLeadResults.find((result) => result.status === 409)?.body.error.code, 'REVIEW_STAGE_CLOSED');
-    const leadActionCount = await pool.query(
-      "SELECT count(*)::int AS count FROM review_actions WHERE question_id = $1 AND revision_id = $2 AND stage = 'LEAD'", [questionId, saved.revisionId],
+    const outOfScopeReview = await requestAs(
+      outOfScopeLeadEmail,
+      `/questions/${questionId}/lead-review`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          expectedRevisionId: saved.revisionId,
+          decision: 'APPROVE',
+        }),
+      },
     );
-    assert.equal(leadActionCount.rows[0].count, 1, 'Concurrent eligible leads cannot overwrite or duplicate a submitted decision.');
-    const leadProgress = (await json(await requestAs(memberEmail, '/questions/policies/me'))).data.find((policy) => policy.round === 'R0');
+    assert.equal(outOfScopeReview.status, 403);
+    assert.equal(
+      (await json(outOfScopeReview)).error.code,
+      'REVIEW_SCOPE_FORBIDDEN',
+    );
+
+    const concurrentLeadReviews = await Promise.all(
+      [leadEmail, secondLeadEmail].map((email) =>
+        requestAs(email, `/questions/${questionId}/lead-review`, {
+          method: 'POST',
+          body: JSON.stringify({
+            expectedRevisionId: saved.revisionId,
+            decision: 'APPROVE',
+          }),
+        }),
+      ),
+    );
+    const concurrentLeadResults = await Promise.all(
+      concurrentLeadReviews.map(async (response) => ({
+        status: response.status,
+        body: await json(response),
+      })),
+    );
+    assert.deepEqual(
+      concurrentLeadResults.map((result) => result.status).sort(),
+      [200, 409],
+    );
+    assert.equal(
+      concurrentLeadResults.find((result) => result.status === 200)?.body.data
+        .status,
+      'PENDING_ADMIN',
+    );
+    assert.equal(
+      concurrentLeadResults.find((result) => result.status === 409)?.body.error
+        .code,
+      'REVIEW_STAGE_CLOSED',
+    );
+    const leadActionCount = await pool.query(
+      "SELECT count(*)::int AS count FROM review_actions WHERE question_id = $1 AND revision_id = $2 AND stage = 'LEAD'",
+      [questionId, saved.revisionId],
+    );
+    assert.equal(
+      leadActionCount.rows[0].count,
+      1,
+      'Concurrent eligible leads cannot overwrite or duplicate a submitted decision.',
+    );
+    const leadProgress = (
+      await json(await requestAs(memberEmail, '/questions/policies/me'))
+    ).data.find((policy) => policy.round === 'R0');
     assert.equal(leadProgress?.submitted_count, 1);
     assert.equal(leadProgress?.lead_approved_count, 1);
     assert.equal(leadProgress?.fully_approved_count, 0);
 
-    const adminReview = await requestAs(adminEmail, `/questions/${questionId}/admin-review`, {
-      method: 'POST', body: JSON.stringify({ expectedRevisionId: saved.revisionId, decision: 'APPROVE' }),
-    });
+    const adminReview = await requestAs(
+      adminEmail,
+      `/questions/${questionId}/admin-review`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          expectedRevisionId: saved.revisionId,
+          decision: 'APPROVE',
+        }),
+      },
+    );
     const adminReviewBody = await json(adminReview);
     assert.equal(adminReview.status, 200, JSON.stringify(adminReviewBody));
     assert.equal(adminReviewBody.data.status, 'APPROVED');
-    const approvedProgress = (await json(await requestAs(memberEmail, '/questions/policies/me'))).data.find((policy) => policy.round === 'R0');
+    const approvedProgress = (
+      await json(await requestAs(memberEmail, '/questions/policies/me'))
+    ).data.find((policy) => policy.round === 'R0');
     assert.equal(approvedProgress?.submitted_count, 1);
     assert.equal(approvedProgress?.lead_approved_count, 1);
     assert.equal(approvedProgress?.fully_approved_count, 1);
-    const adminSummaryResponse = await requestAs(adminEmail, '/admin/dashboard');
+    const adminSummaryResponse = await requestAs(
+      adminEmail,
+      '/admin/dashboard',
+    );
     assert.equal(adminSummaryResponse.status, 200);
     const adminSummary = (await json(adminSummaryResponse)).data;
     assert.ok(adminSummary.uniqueContributors >= 1);
     assert.ok(adminSummary.submittedCount >= 1);
     assert.ok(adminSummary.leadApprovedCount >= 1);
     assert.ok(adminSummary.fullyApprovedCount >= 1);
-    assert.ok(adminSummary.roundDomainCounts.some((item) => item.round === 'R0'));
+    assert.ok(
+      adminSummary.roundDomainCounts.some((item) => item.round === 'R0'),
+    );
     assert.ok(Array.isArray(adminSummary.recentActivity));
     const taxonomyResponse = await requestAs(adminEmail, '/admin/taxonomy');
     assert.equal(taxonomyResponse.status, 200);
-    assert.ok((await json(taxonomyResponse)).data.some((item) => item.subdomain_slug === 'python'));
+    assert.ok(
+      (await json(taxonomyResponse)).data.some(
+        (item) => item.subdomain_slug === 'python',
+      ),
+    );
     const taxonomyDomainSlug = `workflow-${suffix}`;
     const taxonomySubdomainSlug = `workflow-topic-${suffix}`;
-    const createDomain = await requestAs(adminEmail, '/admin/taxonomy/domains', { method: 'POST', body: JSON.stringify({ slug: taxonomyDomainSlug, name: 'Workflow Test', category: 'TECHNICAL' }) });
+    const createDomain = await requestAs(
+      adminEmail,
+      '/admin/taxonomy/domains',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          slug: taxonomyDomainSlug,
+          name: 'Workflow Test',
+          category: 'TECHNICAL',
+        }),
+      },
+    );
     const createdDomainBody = await json(createDomain);
     assert.equal(createDomain.status, 201, JSON.stringify(createdDomainBody));
-    const createSubdomain = await requestAs(adminEmail, '/admin/taxonomy/subdomains', { method: 'POST', body: JSON.stringify({ domainSlug: taxonomyDomainSlug, slug: taxonomySubdomainSlug, name: 'Workflow Topic' }) });
+    const createSubdomain = await requestAs(
+      adminEmail,
+      '/admin/taxonomy/subdomains',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          domainSlug: taxonomyDomainSlug,
+          slug: taxonomySubdomainSlug,
+          name: 'Workflow Topic',
+        }),
+      },
+    );
     const createdSubdomainBody = await json(createSubdomain);
-    assert.equal(createSubdomain.status, 201, JSON.stringify(createdSubdomainBody));
+    assert.equal(
+      createSubdomain.status,
+      201,
+      JSON.stringify(createdSubdomainBody),
+    );
     const taxonomyItem = createdSubdomainBody.data;
-    const renameSubdomain = await requestAs(adminEmail, `/admin/taxonomy/subdomains/${taxonomyItem.id}`, { method: 'PATCH', body: JSON.stringify({ name: 'Workflow Topic Renamed' }) });
+    const renameSubdomain = await requestAs(
+      adminEmail,
+      `/admin/taxonomy/subdomains/${taxonomyItem.id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ name: 'Workflow Topic Renamed' }),
+      },
+    );
     assert.equal(renameSubdomain.status, 200);
-    assert.equal((await json(renameSubdomain)).data.name, 'Workflow Topic Renamed');
+    assert.equal(
+      (await json(renameSubdomain)).data.name,
+      'Workflow Topic Renamed',
+    );
     const authorTaxonomy = await requestAs(memberEmail, '/questions/taxonomy');
     assert.equal(authorTaxonomy.status, 200);
-    assert.ok((await json(authorTaxonomy)).data.some((item) => item.slug === taxonomySubdomainSlug && item.name === 'Workflow Topic Renamed'));
-    const disableSubdomain = await requestAs(adminEmail, `/admin/taxonomy/subdomains/${taxonomyItem.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: false }) });
+    assert.ok(
+      (await json(authorTaxonomy)).data.some(
+        (item) =>
+          item.slug === taxonomySubdomainSlug &&
+          item.name === 'Workflow Topic Renamed',
+      ),
+    );
+    const disableSubdomain = await requestAs(
+      adminEmail,
+      `/admin/taxonomy/subdomains/${taxonomyItem.id}`,
+      { method: 'PATCH', body: JSON.stringify({ enabled: false }) },
+    );
     assert.equal(disableSubdomain.status, 200);
     assert.equal((await json(disableSubdomain)).data.enabled, false);
-    const disabledAuthorTaxonomy = await requestAs(memberEmail, '/questions/taxonomy');
+    const disabledAuthorTaxonomy = await requestAs(
+      memberEmail,
+      '/questions/taxonomy',
+    );
     assert.equal(disabledAuthorTaxonomy.status, 200);
-    assert.ok(!(await json(disabledAuthorTaxonomy)).data.some((item) => item.slug === taxonomySubdomainSlug));
+    assert.ok(
+      !(await json(disabledAuthorTaxonomy)).data.some(
+        (item) => item.slug === taxonomySubdomainSlug,
+      ),
+    );
 
-    const bankResponse = await requestAs(adminEmail, '/questions/bank?round=R0&tag=workflow-test');
+    const bankResponse = await requestAs(
+      adminEmail,
+      '/questions/bank?round=R0&tag=workflow-test',
+    );
     assert.equal(bankResponse.status, 200);
     const bank = (await json(bankResponse)).data;
     const published = bank.find((item) => item.id === questionId);
@@ -360,9 +833,14 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     assert.equal('correctOptionIds' in published.candidate, false);
     assert.equal('explanation' in published.candidate, false);
 
-    const exportResponse = await requestAs(adminEmail, '/questions/bank/export', {
-      method: 'POST', body: JSON.stringify({ ids: [questionId], format: 'csv' }),
-    });
+    const exportResponse = await requestAs(
+      adminEmail,
+      '/questions/bank/export',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ids: [questionId], format: 'csv' }),
+      },
+    );
     assert.equal(exportResponse.status, 200);
     assert.match(exportResponse.headers.get('content-type') ?? '', /text\/csv/);
     const csv = await exportResponse.text();
@@ -370,101 +848,260 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     assert.match(csv, /def total\(values\):/);
     assert.doesNotMatch(csv, /Private answer explanation|correctOptionIds/);
 
-    const outOfScopeExport = await requestAs(outOfScopeLeadEmail, '/questions/bank/export', {
-      method: 'POST', body: JSON.stringify({ ids: [questionId], format: 'csv' }),
-    });
+    const outOfScopeExport = await requestAs(
+      outOfScopeLeadEmail,
+      '/questions/bank/export',
+      {
+        method: 'POST',
+        body: JSON.stringify({ ids: [questionId], format: 'csv' }),
+      },
+    );
     assert.equal(outOfScopeExport.status, 404);
-    assert.equal((await json(outOfScopeExport)).error.code, 'EXPORT_SELECTION_UNAVAILABLE');
+    assert.equal(
+      (await json(outOfScopeExport)).error.code,
+      'EXPORT_SELECTION_UNAVAILABLE',
+    );
 
-    const replacement = { ...savedContent, title: 'Replacement still under review' };
-    const replacementResponse = await requestAs(memberEmail, `/questions/${questionId}`, {
-      method: 'PATCH', body: JSON.stringify({ round: 'r0', domainSlug: 'technical', content: replacement, expectedVersion: 2 }),
-    });
+    const replacement = {
+      ...savedContent,
+      title: 'Replacement still under review',
+    };
+    const replacementResponse = await requestAs(
+      memberEmail,
+      `/questions/${questionId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          round: 'r0',
+          domainSlug: 'technical',
+          content: replacement,
+          expectedVersion: 2,
+        }),
+      },
+    );
     const replacementBody = await json(replacementResponse);
-    assert.equal(replacementResponse.status, 200, JSON.stringify(replacementBody));
+    assert.equal(
+      replacementResponse.status,
+      200,
+      JSON.stringify(replacementBody),
+    );
     const replacementSaved = replacementBody.data;
     assert.equal(replacementSaved.status, 'DRAFT');
 
-    const bankAfterEdit = await requestAs(adminEmail, '/questions/bank?round=R0&tag=workflow-test');
-    const stillPublished = (await json(bankAfterEdit)).data.find((item) => item.id === questionId);
-    assert.ok(stillPublished, 'The last fully approved version remains in the bank while its replacement is edited.');
+    const bankAfterEdit = await requestAs(
+      adminEmail,
+      '/questions/bank?round=R0&tag=workflow-test',
+    );
+    const stillPublished = (await json(bankAfterEdit)).data.find(
+      (item) => item.id === questionId,
+    );
+    assert.ok(
+      stillPublished,
+      'The last fully approved version remains in the bank while its replacement is edited.',
+    );
     assert.equal(stillPublished.candidate.title, savedContent.title);
     const events = await pool.query(
-      "SELECT count(*)::int AS count FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'QUESTION_APPROVED'", [questionId],
+      "SELECT count(*)::int AS count FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'QUESTION_APPROVED'",
+      [questionId],
     );
-    assert.equal(events.rows[0].count, 1, 'Final approval should enqueue one Sheets outbox event.');
+    assert.equal(
+      events.rows[0].count,
+      1,
+      'Final approval should enqueue one Sheets outbox event.',
+    );
 
     const sheetIntegration = await pool.query(
       `INSERT INTO sheet_integrations (spreadsheet_id, round0_tab, round1_tab, enabled)
-       VALUES ($1, 'Round 0', 'Round 1', false) RETURNING id`, [`workflow-sheet-${suffix}`],
+       VALUES ($1, 'Round 0', 'Round 1', false) RETURNING id`,
+      [`workflow-sheet-${suffix}`],
     );
     const failedJob = await pool.query(
       `INSERT INTO sheet_sync_jobs (integration_id, question_id, revision_id, status, attempts, last_error)
        VALUES ($1, $2, $3, 'FAILED', 5, 'Google Sheets quota temporarily exceeded') RETURNING id`,
       [sheetIntegration.rows[0].id, questionId, saved.revisionId],
     );
-    const memberSheetJobs = await requestAs(memberEmail, '/admin/integrations/sheets/jobs');
+    const memberSheetJobs = await requestAs(
+      memberEmail,
+      '/admin/integrations/sheets/jobs',
+    );
     assert.equal(memberSheetJobs.status, 403);
-    const adminSheetJobs = await requestAs(adminEmail, '/admin/integrations/sheets/jobs');
+    const adminSheetJobs = await requestAs(
+      adminEmail,
+      '/admin/integrations/sheets/jobs',
+    );
     const adminSheetJobsBody = await json(adminSheetJobs);
-    assert.equal(adminSheetJobs.status, 200, JSON.stringify(adminSheetJobsBody));
-    const visibleFailure = adminSheetJobsBody.data.find((job) => job.id === failedJob.rows[0].id);
+    assert.equal(
+      adminSheetJobs.status,
+      200,
+      JSON.stringify(adminSheetJobsBody),
+    );
+    const visibleFailure = adminSheetJobsBody.data.find(
+      (job) => job.id === failedJob.rows[0].id,
+    );
     assert.equal(visibleFailure?.status, 'FAILED');
-    assert.equal(visibleFailure?.last_error, 'Google Sheets quota temporarily exceeded');
-    const retrySheetJob = await requestAs(adminEmail, `/admin/integrations/sheets/jobs/${failedJob.rows[0].id}/retry`, { method: 'POST' });
+    assert.equal(
+      visibleFailure?.last_error,
+      'Google Sheets quota temporarily exceeded',
+    );
+    const retrySheetJob = await requestAs(
+      adminEmail,
+      `/admin/integrations/sheets/jobs/${failedJob.rows[0].id}/retry`,
+      { method: 'POST' },
+    );
     const retrySheetJobBody = await json(retrySheetJob);
     assert.equal(retrySheetJob.status, 200, JSON.stringify(retrySheetJobBody));
     assert.equal(retrySheetJobBody.data.status, 'PENDING');
-    const retriedJobRecord = await pool.query('SELECT status, attempts, last_error FROM sheet_sync_jobs WHERE id = $1', [failedJob.rows[0].id]);
-    assert.deepEqual(retriedJobRecord.rows[0], { status: 'PENDING', attempts: 0, last_error: null });
+    const retriedJobRecord = await pool.query(
+      'SELECT status, attempts, last_error FROM sheet_sync_jobs WHERE id = $1',
+      [failedJob.rows[0].id],
+    );
+    assert.deepEqual(retriedJobRecord.rows[0], {
+      status: 'PENDING',
+      attempts: 0,
+      last_error: null,
+    });
     const retryAudit = await pool.query(
       "SELECT count(*)::int AS count FROM audit_events WHERE actor_id = $1 AND action = 'SHEETS_JOB_RETRY_REQUESTED' AND entity_id = $2",
       [sessions.get(adminEmail).userId, failedJob.rows[0].id],
     );
     assert.equal(retryAudit.rows[0].count, 1);
-    const retryPendingJob = await requestAs(adminEmail, `/admin/integrations/sheets/jobs/${failedJob.rows[0].id}/retry`, { method: 'POST' });
+    const retryPendingJob = await requestAs(
+      adminEmail,
+      `/admin/integrations/sheets/jobs/${failedJob.rows[0].id}/retry`,
+      { method: 'POST' },
+    );
     assert.equal(retryPendingJob.status, 409);
-    assert.equal((await json(retryPendingJob)).error.code, 'SHEET_JOB_NOT_FAILED');
+    assert.equal(
+      (await json(retryPendingJob)).error.code,
+      'SHEET_JOB_NOT_FAILED',
+    );
 
-    const memberArchive = await requestAs(memberEmail, `/questions/${questionId}/archive`, {
-      method: 'POST', body: JSON.stringify({ reason: 'Member cannot archive shared questions.' }),
-    });
+    const memberArchive = await requestAs(
+      memberEmail,
+      `/questions/${questionId}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          reason: 'Member cannot archive shared questions.',
+        }),
+      },
+    );
     assert.equal(memberArchive.status, 403);
     assert.equal((await json(memberArchive)).error.code, 'ADMIN_REQUIRED');
-    const missingArchiveReason = await requestAs(adminEmail, `/questions/${questionId}/archive`, {
-      method: 'POST', body: JSON.stringify({ reason: 'short' }),
-    });
+    const missingArchiveReason = await requestAs(
+      adminEmail,
+      `/questions/${questionId}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'short' }),
+      },
+    );
     assert.equal(missingArchiveReason.status, 422);
-    const archiveResponse = await requestAs(adminEmail, `/questions/${questionId}/archive`, {
-      method: 'POST', body: JSON.stringify({ reason: 'Question is no longer needed for the current recruitment cycle.' }),
-    });
+    const archiveResponse = await requestAs(
+      adminEmail,
+      `/questions/${questionId}/archive`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          reason:
+            'Question is no longer needed for the current recruitment cycle.',
+        }),
+      },
+    );
     const archiveBody = await json(archiveResponse);
     assert.equal(archiveResponse.status, 200, JSON.stringify(archiveBody));
     assert.equal(archiveBody.data.archived, true);
-    const archivedRecord = await pool.query('SELECT deleted_at FROM questions WHERE id = $1', [questionId]);
-    assert.ok(archivedRecord.rows[0]?.deleted_at, 'Archiving soft-deletes the question without removing revision history.');
-    const archiveAudit = await pool.query(
-      `SELECT summary->>'reason' AS reason FROM audit_events WHERE entity_type = 'QUESTION' AND entity_id = $1 AND action = 'QUESTION_ARCHIVED'`, [questionId],
+    const archivedRecord = await pool.query(
+      'SELECT deleted_at FROM questions WHERE id = $1',
+      [questionId],
     );
-    assert.equal(archiveAudit.rows[0]?.reason, 'Question is no longer needed for the current recruitment cycle.');
-    const bankAfterArchive = await requestAs(adminEmail, '/questions/bank?round=R0&tag=workflow-test');
-    assert.ok(!(await json(bankAfterArchive)).data.some((item) => item.id === questionId));
+    assert.ok(
+      archivedRecord.rows[0]?.deleted_at,
+      'Archiving soft-deletes the question without removing revision history.',
+    );
+    const archiveAudit = await pool.query(
+      `SELECT summary->>'reason' AS reason FROM audit_events WHERE entity_type = 'QUESTION' AND entity_id = $1 AND action = 'QUESTION_ARCHIVED'`,
+      [questionId],
+    );
+    assert.equal(
+      archiveAudit.rows[0]?.reason,
+      'Question is no longer needed for the current recruitment cycle.',
+    );
+    const bankAfterArchive = await requestAs(
+      adminEmail,
+      '/questions/bank?round=R0&tag=workflow-test',
+    );
+    assert.ok(
+      !(await json(bankAfterArchive)).data.some(
+        (item) => item.id === questionId,
+      ),
+    );
 
     const reopenR1 = await requestAs(adminEmail, '/admin/rounds/R1', {
-      method: 'PUT', body: JSON.stringify({ enabled: true, mcqAnswerModes: ['single', 'multiple'], allowedTypes: ['MCQ'], eligibleSubdomainIds: [python.rows[0].id], minDurationSeconds: 120, maxDurationSeconds: 300, openAt: null, closeAt: null, timezone: 'Asia/Kolkata' }),
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: true,
+        mcqAnswerModes: ['single', 'multiple'],
+        allowedTypes: ['MCQ'],
+        eligibleSubdomainIds: [python.rows[0].id],
+        minDurationSeconds: 120,
+        maxDurationSeconds: 300,
+        openAt: null,
+        closeAt: null,
+        timezone: 'Asia/Kolkata',
+      }),
     });
     assert.equal(reopenR1.status, 200, JSON.stringify(await json(reopenR1)));
-    const roundOneContent = { type: 'mcq', title: 'Round duration edit', prompt: 'The saved revision must remain within round duration bounds.', difficulty: 'MEDIUM', durationSeconds: 120, tags: [], options: optionIds.map((id) => ({ id, text: 'Choice' })), answerMode: 'single', correctOptionIds: [optionIds[0]], explanation: '' };
-    const roundOneQuestionResponse = await requestAs(memberEmail, '/questions', {
-      method: 'POST', body: JSON.stringify({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'python', content: roundOneContent }),
-    });
+    const roundOneContent = {
+      type: 'mcq',
+      title: 'Round duration edit',
+      prompt: 'The saved revision must remain within round duration bounds.',
+      difficulty: 'MEDIUM',
+      durationSeconds: 120,
+      tags: [],
+      options: optionIds.map((id) => ({ id, text: 'Choice' })),
+      answerMode: 'single',
+      correctOptionIds: [optionIds[0]],
+      explanation: '',
+    };
+    const roundOneQuestionResponse = await requestAs(
+      memberEmail,
+      '/questions',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          round: 'r1',
+          domainSlug: 'technical',
+          subdomainSlug: 'python',
+          content: roundOneContent,
+        }),
+      },
+    );
     const roundOneQuestion = await json(roundOneQuestionResponse);
-    assert.equal(roundOneQuestionResponse.status, 201, JSON.stringify(roundOneQuestion));
-    const invalidDurationEdit = await requestAs(memberEmail, `/questions/${roundOneQuestion.data.id}`, {
-      method: 'PATCH', body: JSON.stringify({ round: 'r1', domainSlug: 'technical', subdomainSlug: 'python', content: { ...roundOneContent, durationSeconds: 60 }, expectedVersion: 1 }),
-    });
+    assert.equal(
+      roundOneQuestionResponse.status,
+      201,
+      JSON.stringify(roundOneQuestion),
+    );
+    const invalidDurationEdit = await requestAs(
+      memberEmail,
+      `/questions/${roundOneQuestion.data.id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          round: 'r1',
+          domainSlug: 'technical',
+          subdomainSlug: 'python',
+          content: { ...roundOneContent, durationSeconds: 60 },
+          expectedVersion: 1,
+        }),
+      },
+    );
     assert.equal(invalidDurationEdit.status, 422);
-    assert.equal((await json(invalidDurationEdit)).error.code, 'DURATION_OUT_OF_RANGE');
+    assert.equal(
+      (await json(invalidDurationEdit)).error.code,
+      'DURATION_OUT_OF_RANGE',
+    );
   } finally {
     if (server.exitCode === null) {
       server.kill('SIGTERM');

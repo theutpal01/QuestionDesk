@@ -10,6 +10,8 @@
     "dev": "npm run build --workspace @gdg/shared && concurrently -k -n api,web -c blue,green \"npm run dev --workspace @gdg/api\" \"npm run dev --workspace @gdg/web\"",
     "build": "npm run build --workspace @gdg/shared && npm run build --workspace @gdg/api && npm run build --workspace @gdg/web",
     "typecheck": "npm run build --workspace @gdg/shared && npm run typecheck --workspace @gdg/api && npm run typecheck --workspace @gdg/web",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,css,html,json,yml,yaml}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,css,html,json,yml,yaml}\"",
     "test": "npm run build --workspace @gdg/shared && npm run build --workspace @gdg/api && node packages/shared/test/contracts.test.mjs && node apps/api/test/auth.test.mjs && node apps/api/test/candidate-projection.test.mjs && node apps/api/test/image-upload.test.mjs && node apps/api/test/sheets-worker.test.mjs",
     "test:database": "npm run build --workspace @gdg/api && node apps/api/test/database-workflow.test.mjs",
     "db:migrate": "npm run db:migrate --workspace @gdg/api",
@@ -17,6 +19,7 @@
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
+    "prettier": "file:../../../../../tmp/prettier-3.9.9.tgz",
     "typescript": "^5.9.3"
   },
   "dependencies": {

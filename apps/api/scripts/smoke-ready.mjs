@@ -11,16 +11,30 @@ let passed = false;
 
 try {
   for (let attempt = 0; attempt < 40; attempt += 1) {
-    if (child.exitCode !== null) throw new Error(`API server exited before readiness (code ${child.exitCode}).`);
+    if (child.exitCode !== null)
+      throw new Error(
+        `API server exited before readiness (code ${child.exitCode}).`,
+      );
     try {
-      const response = await fetch(readyUrl, { signal: AbortSignal.timeout(1_000) });
+      const response = await fetch(readyUrl, {
+        signal: AbortSignal.timeout(1_000),
+      });
       const body = await response.json();
-      if (response.ok && body?.data?.database === 'up' && body?.data?.schema === 'ready') {
-        process.stdout.write('API readiness smoke check passed against PostgreSQL and migration 008.\n');
+      if (
+        response.ok &&
+        body?.data?.database === 'up' &&
+        body?.data?.schema === 'ready'
+      ) {
+        process.stdout.write(
+          'API readiness smoke check passed against PostgreSQL and migration 008.\n',
+        );
         passed = true;
         break;
       }
-      if (attempt === 39) throw new Error(`API readiness returned ${response.status}: ${JSON.stringify(body)}`);
+      if (attempt === 39)
+        throw new Error(
+          `API readiness returned ${response.status}: ${JSON.stringify(body)}`,
+        );
     } catch (error) {
       if (attempt === 39) throw error;
     }
@@ -31,7 +45,9 @@ try {
     child.kill('SIGTERM');
     await Promise.race([
       new Promise((resolve) => child.once('exit', resolve)),
-      delay(5_000).then(() => { child.kill('SIGKILL'); }),
+      delay(5_000).then(() => {
+        child.kill('SIGKILL');
+      }),
     ]);
   }
 }

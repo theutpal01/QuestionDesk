@@ -13,5 +13,21 @@ if (window.location.pathname === '/') {
 }
 
 const path = window.location.pathname;
-const page = path === '/reviews' ? <ReviewPage /> : path === '/admin' ? <AdminPage /> : path === '/bank' ? <QuestionBankPage /> : path === '/dashboard' ? <DashboardPage /> : <AuthoringPage />;
-createRoot(document.getElementById('root')!).render(<React.StrictMode>{page}<PortalToaster /></React.StrictMode>);
+const page =
+  path === '/reviews' ? (
+    <ReviewPage />
+  ) : path === '/admin' ? (
+    <AdminPage />
+  ) : path === '/bank' ? (
+    <QuestionBankPage />
+  ) : path === '/dashboard' ? (
+    <DashboardPage />
+  ) : (
+    <AuthoringPage />
+  );
+createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    {page}
+    <PortalToaster />
+  </React.StrictMode>,
+);

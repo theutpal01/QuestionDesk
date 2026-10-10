@@ -8,7 +8,11 @@ import questionRouter from './questions.js';
 import adminRouter from './admin.js';
 import dashboardRouter from './dashboard.js';
 import { startSheetsSyncWorker } from './sheets-worker.js';
-import { hasImageSignature, ImgBBRejectedError, uploadImageToImgBB } from './image-upload.js';
+import {
+  hasImageSignature,
+  ImgBBRejectedError,
+  uploadImageToImgBB,
+} from './image-upload.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
@@ -18,97 +22,189 @@ app.disable('x-powered-by');
 app.use(helmet());
 app.use(cors({ origin: webOrigin, credentials: true }));
 app.use(express.json({ limit: '256kb' }));
-app.use('/api/v1/auth', (_request, response, next) => { response.set('Cache-Control', 'no-store'); next(); });
+app.use('/api/v1/auth', (_request, response, next) => {
+  response.set('Cache-Control', 'no-store');
+  next();
+});
 app.use('/api/v1/auth', authRouter);
 app.use('/api/v1/questions', questionRouter);
 app.use('/api/v1/admin', adminRouter);
 app.use('/api/v1/dashboard', dashboardRouter);
 
-app.get('/api/v1/health', (_request, response) => response.json({ data: { process: 'up' } }));
+app.get('/api/v1/health', (_request, response) =>
+  response.json({ data: { process: 'up' } }),
+);
 app.get('/api/v1/ready', async (_request, response) => {
   if (!isDatabaseConfigured()) {
-    response.status(503).json({ data: { process: 'up', database: 'not_configured' } });
+    response
+      .status(503)
+      .json({ data: { process: 'up', database: 'not_configured' } });
     return;
   }
   try {
     await databasePool!.query('SELECT 1');
-    const migrations = await databasePool!.query<{ migration_table: string | null }>(`SELECT to_regclass('public.schema_migrations')::text AS migration_table`);
+    const migrations = await databasePool!.query<{
+      migration_table: string | null;
+    }>(
+      `SELECT to_regclass('public.schema_migrations')::text AS migration_table`,
+    );
     if (!migrations.rows[0]?.migration_table) {
-      response.status(503).json({ data: { process: 'up', database: 'up', schema: 'migrations_pending' } });
+      response.status(503).json({
+        data: { process: 'up', database: 'up', schema: 'migrations_pending' },
+      });
       return;
     }
-    const requiredMigrations = await databasePool!.query<{ answer_modes_applied: boolean; domain_roles_applied: boolean; round_zero_domain_scope_applied: boolean }>(`SELECT
+    const requiredMigrations = await databasePool!.query<{
+      answer_modes_applied: boolean;
+      domain_roles_applied: boolean;
+      round_zero_domain_scope_applied: boolean;
+    }>(`SELECT
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '009_mcq_answer_modes') AS answer_modes_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '010_domain_roles_and_catalog') AS domain_roles_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '011_round_zero_domain_scope') AS round_zero_domain_scope_applied`);
-    if (!requiredMigrations.rows[0]?.answer_modes_applied || !requiredMigrations.rows[0]?.domain_roles_applied || !requiredMigrations.rows[0]?.round_zero_domain_scope_applied) {
-      response.status(503).json({ data: { process: 'up', database: 'up', schema: 'migrations_pending' } });
+    if (
+      !requiredMigrations.rows[0]?.answer_modes_applied ||
+      !requiredMigrations.rows[0]?.domain_roles_applied ||
+      !requiredMigrations.rows[0]?.round_zero_domain_scope_applied
+    ) {
+      response.status(503).json({
+        data: { process: 'up', database: 'up', schema: 'migrations_pending' },
+      });
       return;
     }
     response.json({ data: { process: 'up', database: 'up', schema: 'ready' } });
   } catch (error) {
-    response.status(503).json({ data: { process: 'up', database: 'unavailable' } });
+    response
+      .status(503)
+      .json({ data: { process: 'up', database: 'unavailable' } });
   }
 });
 
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const imageUploadBody = express.raw({ type: [...imageTypes], limit: '5mb' });
-app.post('/api/v1/attachments/image', requireAuth, rateLimit('image-upload-ip', 60, 3600), rateLimit('image-upload-user', 20, 3600, 'user'), (request, response, next) => {
-  if (!imgbbApiKey) {
-    response.status(503).json({ error: { code: 'UPLOAD_NOT_CONFIGURED', message: 'Configure IMGBB_API_KEY on the API server to enable image uploads.' } });
-    return;
-  }
-  const mediaType = request.headers['content-type']?.split(';')[0]?.trim().toLowerCase();
-  if (!mediaType || !imageTypes.has(mediaType)) {
-    response.status(415).json({ error: { code: 'UNSUPPORTED_IMAGE_TYPE', message: 'Use a PNG, JPEG, or WebP image.' } });
-    return;
-  }
-  imageUploadBody(request, response, (error) => {
-    if (error) return next(error);
-    void (async () => {
-      const bytes = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
-      if (!hasImageSignature(bytes, mediaType)) {
-        response.status(415).json({ error: { code: 'INVALID_IMAGE', message: 'The uploaded file does not match its image type.' } });
-        return;
-      }
-
-      try {
-        const url = await uploadImageToImgBB(bytes, mediaType, imgbbApiKey);
-        response.status(201).json({ data: { url, mediaType, byteSize: bytes.length } });
-      } catch (error) {
-        if (error instanceof ImgBBRejectedError) {
-          response.status(502).json({ error: { code: 'IMAGE_PROVIDER_FAILED', message: 'ImgBB could not store the image. Retry the upload.' } });
-        } else {
-          response.status(502).json({ error: { code: 'IMAGE_PROVIDER_UNAVAILABLE', message: 'ImgBB is unavailable. Retry the upload.' } });
+app.post(
+  '/api/v1/attachments/image',
+  requireAuth,
+  rateLimit('image-upload-ip', 60, 3600),
+  rateLimit('image-upload-user', 20, 3600, 'user'),
+  (request, response, next) => {
+    if (!imgbbApiKey) {
+      response.status(503).json({
+        error: {
+          code: 'UPLOAD_NOT_CONFIGURED',
+          message:
+            'Configure IMGBB_API_KEY on the API server to enable image uploads.',
+        },
+      });
+      return;
+    }
+    const mediaType = request.headers['content-type']
+      ?.split(';')[0]
+      ?.trim()
+      .toLowerCase();
+    if (!mediaType || !imageTypes.has(mediaType)) {
+      response.status(415).json({
+        error: {
+          code: 'UNSUPPORTED_IMAGE_TYPE',
+          message: 'Use a PNG, JPEG, or WebP image.',
+        },
+      });
+      return;
+    }
+    imageUploadBody(request, response, (error) => {
+      if (error) return next(error);
+      void (async () => {
+        const bytes = Buffer.isBuffer(request.body)
+          ? request.body
+          : Buffer.alloc(0);
+        if (!hasImageSignature(bytes, mediaType)) {
+          response.status(415).json({
+            error: {
+              code: 'INVALID_IMAGE',
+              message: 'The uploaded file does not match its image type.',
+            },
+          });
+          return;
         }
-      }
-    })();
-  });
-});
 
-app.use((_request, response) => response.status(404).json({ error: { code: 'NOT_FOUND', message: 'The requested resource was not found.' } }));
+        try {
+          const url = await uploadImageToImgBB(bytes, mediaType, imgbbApiKey);
+          response
+            .status(201)
+            .json({ data: { url, mediaType, byteSize: bytes.length } });
+        } catch (error) {
+          if (error instanceof ImgBBRejectedError) {
+            response.status(502).json({
+              error: {
+                code: 'IMAGE_PROVIDER_FAILED',
+                message: 'ImgBB could not store the image. Retry the upload.',
+              },
+            });
+          } else {
+            response.status(502).json({
+              error: {
+                code: 'IMAGE_PROVIDER_UNAVAILABLE',
+                message: 'ImgBB is unavailable. Retry the upload.',
+              },
+            });
+          }
+        }
+      })();
+    });
+  },
+);
+
+app.use((_request, response) =>
+  response.status(404).json({
+    error: {
+      code: 'NOT_FOUND',
+      message: 'The requested resource was not found.',
+    },
+  }),
+);
 
 const errors: ErrorRequestHandler = (error, request, response, _next) => {
-  if (typeof error === 'object' && error !== null && 'status' in error && error.status === 413) {
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'status' in error &&
+    error.status === 413
+  ) {
     const isImageUpload = request.path === '/api/v1/attachments/image';
-    response.status(413).json({ error: {
-      code: isImageUpload ? 'IMAGE_TOO_LARGE' : 'REQUEST_TOO_LARGE',
-      message: isImageUpload ? 'Images must be 5 MB or smaller.' : 'The request body is too large.',
-    } });
+    response.status(413).json({
+      error: {
+        code: isImageUpload ? 'IMAGE_TOO_LARGE' : 'REQUEST_TOO_LARGE',
+        message: isImageUpload
+          ? 'Images must be 5 MB or smaller.'
+          : 'The request body is too large.',
+      },
+    });
     return;
   }
   console.error('Unhandled API error');
-  response.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.' } });
+  response.status(500).json({
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: 'An unexpected error occurred.',
+    },
+  });
 };
 app.use(errors);
 
 export { app };
 export default app;
 
-const isStandaloneProcess = !process.env.VERCEL && process.argv[1] !== undefined && resolve(process.argv[1]) === __filename;
+const isStandaloneProcess =
+  !process.env.VERCEL &&
+  process.argv[1] !== undefined &&
+  resolve(process.argv[1]) === __filename;
 if (isStandaloneProcess) {
-  const host = process.env.HOST ?? (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
-  const server = app.listen(port, host, () => console.info(`API listening on ${host}:${port}`));
+  const host =
+    process.env.HOST ??
+    (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+  const server = app.listen(port, host, () =>
+    console.info(`API listening on ${host}:${port}`),
+  );
   const stopSheetsWorker = databasePool
     ? startSheetsSyncWorker(databasePool, (message) => console.error(message))
     : async () => undefined;
@@ -125,4 +221,3 @@ if (isStandaloneProcess) {
     });
   }
 }
-

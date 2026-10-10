@@ -14,8 +14,13 @@ test('retries an ambiguous Sheets append by updating the existing question row i
   });
 
   const integration = {
-    id: 'integration-test', spreadsheet_id: 'spreadsheet-test', round0_tab: 'Round 0', round1_tab: 'Round 1',
-    export_answer_keys: false, export_explanations: false, export_attachment_urls: false,
+    id: 'integration-test',
+    spreadsheet_id: 'spreadsheet-test',
+    round0_tab: 'Round 0',
+    round1_tab: 'Round 1',
+    export_answer_keys: false,
+    export_explanations: false,
+    export_attachment_urls: false,
   };
   const questionId = 'question-123';
   const revisionId = 'revision-456';
@@ -30,22 +35,36 @@ test('retries an ambiguous Sheets append by updating the existing question row i
 
   globalThis.fetch = async (input, init = {}) => {
     const url = String(input);
-    if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'mock-access-token', expires_in: 3600 });
+    if (url === 'https://oauth2.googleapis.com/token')
+      return Response.json({
+        access_token: 'mock-access-token',
+        expires_in: 3600,
+      });
     const requestUrl = new URL(url);
     const method = init.method ?? 'GET';
     if (requestUrl.pathname.includes('/values/')) {
-      const range = decodeURIComponent(requestUrl.pathname.split('/values/')[1] ?? '');
+      const range = decodeURIComponent(
+        requestUrl.pathname.split('/values/')[1] ?? '',
+      );
       const tab = range.slice(0, range.indexOf('!')).replaceAll("'", '');
       const remoteRows = remoteRowsByTab.get(tab);
       if (!remoteRows) throw new Error(`Unexpected Google Sheets tab: ${tab}`);
       accessedTabs.add(tab);
-      if (method === 'GET' && range.includes('A1:X1')) return Response.json({ values: [['question_id', 'revision_id']] });
+      if (method === 'GET' && range.includes('A1:X1'))
+        return Response.json({ values: [['question_id', 'revision_id']] });
       if (method === 'GET') return Response.json({ values: remoteRows });
       if (method === 'POST' && range.endsWith(':append')) {
         appendAttempts += 1;
         remoteRows.push(JSON.parse(init.body).values[0]);
-        if (appendAttempts === 1) throw new TypeError('Connection closed after Google accepted the append.');
-        return Response.json({ updates: { updatedRange: `'${tab}'!A${remoteRows.length}:X${remoteRows.length}` } });
+        if (appendAttempts === 1)
+          throw new TypeError(
+            'Connection closed after Google accepted the append.',
+          );
+        return Response.json({
+          updates: {
+            updatedRange: `'${tab}'!A${remoteRows.length}:X${remoteRows.length}`,
+          },
+        });
       }
       if (method === 'PUT') {
         updateAttempts += 1;
@@ -55,35 +74,66 @@ test('retries an ambiguous Sheets append by updating the existing question row i
       }
     }
     if (method === 'GET' && requestUrl.searchParams.has('fields')) {
-      return Response.json({ sheets: [
-        { properties: { title: 'Round 0', sheetId: 6 } },
-        { properties: { title: 'Round 1', sheetId: 7 } },
-      ] });
+      return Response.json({
+        sheets: [
+          { properties: { title: 'Round 0', sheetId: 6 } },
+          { properties: { title: 'Round 1', sheetId: 7 } },
+        ],
+      });
     }
     throw new Error(`Unexpected mocked Google request: ${method} ${url}`);
   };
 
   try {
-    await assert.rejects(upsertRow(integration, 'R1', questionId, revisionId, row), /Connection closed/);
-    const retry = await upsertRow(integration, 'R1', questionId, revisionId, row);
+    await assert.rejects(
+      upsertRow(integration, 'R1', questionId, revisionId, row),
+      /Connection closed/,
+    );
+    const retry = await upsertRow(
+      integration,
+      'R1',
+      questionId,
+      revisionId,
+      row,
+    );
     assert.deepEqual(retry, { rowNumber: 2 });
     assert.equal(appendAttempts, 1);
     assert.equal(updateAttempts, 1);
     const round1Rows = remoteRowsByTab.get('Round 1');
-    assert.equal(round1Rows.filter((existing) => existing[0] === questionId).length, 1);
+    assert.equal(
+      round1Rows.filter((existing) => existing[0] === questionId).length,
+      1,
+    );
     assert.equal(round1Rows[1][1], revisionId);
 
     const round0QuestionId = 'question-r0-789';
     const round0RevisionId = 'revision-r0-012';
-    const round0Row = [round0QuestionId, round0RevisionId, 'R0', ...Array(21).fill('')];
-    const round0Append = await upsertRow(integration, 'R0', round0QuestionId, round0RevisionId, round0Row);
+    const round0Row = [
+      round0QuestionId,
+      round0RevisionId,
+      'R0',
+      ...Array(21).fill(''),
+    ];
+    const round0Append = await upsertRow(
+      integration,
+      'R0',
+      round0QuestionId,
+      round0RevisionId,
+      round0Row,
+    );
     assert.deepEqual(round0Append, { rowNumber: 2 });
-    assert.equal(remoteRowsByTab.get('Round 0').filter((existing) => existing[0] === round0QuestionId).length, 1);
+    assert.equal(
+      remoteRowsByTab
+        .get('Round 0')
+        .filter((existing) => existing[0] === round0QuestionId).length,
+      1,
+    );
     assert.ok(accessedTabs.has('Round 0'));
     assert.ok(accessedTabs.has('Round 1'));
   } finally {
     globalThis.fetch = previousFetch;
-    if (previousAccount === undefined) delete process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON;
+    if (previousAccount === undefined)
+      delete process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON;
     else process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON = previousAccount;
   }
 });

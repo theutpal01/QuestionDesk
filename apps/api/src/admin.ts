@@ -7,8 +7,18 @@ import { testSheetsConnection } from './sheets-worker.js';
 const router = Router();
 router.use(requireAuth);
 const adminOnly: RequestHandler = (request, response, next) => {
-  if (!request.auth?.roles.some((assignment) => assignment.role === 'ADMIN' || assignment.role === 'COMMUNITY_LEAD')) {
-    response.status(403).json({ error: { code: 'ADMIN_REQUIRED', message: 'Administrator access is required.' } });
+  if (
+    !request.auth?.roles.some(
+      (assignment) =>
+        assignment.role === 'ADMIN' || assignment.role === 'COMMUNITY_LEAD',
+    )
+  ) {
+    response.status(403).json({
+      error: {
+        code: 'ADMIN_REQUIRED',
+        message: 'Administrator access is required.',
+      },
+    });
     return;
   }
   next();
@@ -17,13 +27,29 @@ router.use(adminOnly);
 
 router.get('/dashboard', async (_request, response) => {
   try {
-    const [counts, routing, sync, contributors, submitted, leadApproved, fullyApproved, breakdown, recentActivity] = await Promise.all([
-      query(`SELECT status::text AS status, count(*)::int AS count FROM questions WHERE deleted_at IS NULL GROUP BY status`),
+    const [
+      counts,
+      routing,
+      sync,
+      contributors,
+      submitted,
+      leadApproved,
+      fullyApproved,
+      breakdown,
+      recentActivity,
+    ] = await Promise.all([
+      query(
+        `SELECT status::text AS status, count(*)::int AS count FROM questions WHERE deleted_at IS NULL GROUP BY status`,
+      ),
       query(`SELECT count(*)::int AS count FROM questions q WHERE q.status = 'PENDING_LEAD' AND NOT EXISTS (
         SELECT 1 FROM review_assignments a WHERE a.question_id = q.id AND a.revision_id = q.current_revision_id AND a.stage = 'LEAD' AND a.completed_at IS NULL
       )`),
-      query(`SELECT count(*)::int AS count FROM sheet_sync_jobs WHERE status = 'FAILED'`),
-      query(`SELECT count(DISTINCT author_id)::int AS count FROM questions WHERE deleted_at IS NULL`),
+      query(
+        `SELECT count(*)::int AS count FROM sheet_sync_jobs WHERE status = 'FAILED'`,
+      ),
+      query(
+        `SELECT count(DISTINCT author_id)::int AS count FROM questions WHERE deleted_at IS NULL`,
+      ),
       query(`SELECT count(DISTINCT q.id)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND EXISTS (
         SELECT 1 FROM audit_events e WHERE e.entity_type = 'QUESTION' AND e.entity_id = q.id
           AND e.action IN ('QUESTION_SUBMITTED', 'ADMIN_LATE_SUBMISSION_EXCEPTION') AND e.summary->>'revisionId' = q.current_revision_id::text
@@ -31,196 +57,493 @@ router.get('/dashboard', async (_request, response) => {
       query(`SELECT count(DISTINCT q.id)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND EXISTS (
         SELECT 1 FROM review_actions a WHERE a.question_id = q.id AND a.revision_id = q.current_revision_id AND a.stage = 'LEAD' AND a.decision = 'APPROVE'
       )`),
-      query(`SELECT count(*)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND q.status = 'APPROVED' AND q.published_revision_id = q.current_revision_id`),
+      query(
+        `SELECT count(*)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND q.status = 'APPROVED' AND q.published_revision_id = q.current_revision_id`,
+      ),
       query(`SELECT rd.code AS round, COALESCE(d.name, 'General / no domain') AS domain, count(*)::int AS count
         FROM questions q JOIN rounds rd ON rd.id = q.round_id LEFT JOIN domains d ON d.id = q.domain_id
         WHERE q.deleted_at IS NULL GROUP BY rd.code, d.name ORDER BY rd.code, d.name`),
       query(`SELECT e.action, e.entity_type, e.entity_id, e.summary, e.created_at, u.email AS actor_email
         FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id ORDER BY e.created_at DESC LIMIT 10`),
     ]);
-    response.json({ data: {
-      questionCounts: counts.rows, questionsWithoutLead: routing.rows[0]?.count ?? 0, failedSheetJobs: sync.rows[0]?.count ?? 0,
-      uniqueContributors: contributors.rows[0]?.count ?? 0, submittedCount: submitted.rows[0]?.count ?? 0,
-      leadApprovedCount: leadApproved.rows[0]?.count ?? 0, fullyApprovedCount: fullyApproved.rows[0]?.count ?? 0,
-      roundDomainCounts: breakdown.rows, recentActivity: recentActivity.rows,
-    } });
-  } catch { response.status(503).json({ error: { code: 'ADMIN_DASHBOARD_UNAVAILABLE', message: 'The administrator dashboard could not be loaded.' } }); }
+    response.json({
+      data: {
+        questionCounts: counts.rows,
+        questionsWithoutLead: routing.rows[0]?.count ?? 0,
+        failedSheetJobs: sync.rows[0]?.count ?? 0,
+        uniqueContributors: contributors.rows[0]?.count ?? 0,
+        submittedCount: submitted.rows[0]?.count ?? 0,
+        leadApprovedCount: leadApproved.rows[0]?.count ?? 0,
+        fullyApprovedCount: fullyApproved.rows[0]?.count ?? 0,
+        roundDomainCounts: breakdown.rows,
+        recentActivity: recentActivity.rows,
+      },
+    });
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'ADMIN_DASHBOARD_UNAVAILABLE',
+        message: 'The administrator dashboard could not be loaded.',
+      },
+    });
+  }
 });
 
 router.get('/allowlist', async (_request, response) => {
   try {
-    const result = await query(`SELECT al.email, al.enabled, al.created_at, u.display_name AS approved_by_name FROM membership_allowlist al LEFT JOIN users u ON u.id = al.approved_by ORDER BY al.email`);
-    response.json({ data: { entries: result.rows, allowedDomains: allowedEmailDomains() } });
-  } catch { response.status(503).json({ error: { code: 'ALLOWLIST_UNAVAILABLE', message: 'The allowlist could not be loaded.' } }); }
+    const result = await query(
+      `SELECT al.email, al.enabled, al.created_at, u.display_name AS approved_by_name FROM membership_allowlist al LEFT JOIN users u ON u.id = al.approved_by ORDER BY al.email`,
+    );
+    response.json({
+      data: { entries: result.rows, allowedDomains: allowedEmailDomains() },
+    });
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'ALLOWLIST_UNAVAILABLE',
+        message: 'The allowlist could not be loaded.',
+      },
+    });
+  }
 });
 
 router.post('/allowlist', async (request, response) => {
-  const parsed = z.object({ email: z.string().email().max(320) }).safeParse(request.body);
+  const parsed = z
+    .object({ email: z.string().email().max(320) })
+    .safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   const email = parsed.data.email.trim().toLowerCase();
   try {
     await inTransaction(async (client) => {
       await client.query(
         `INSERT INTO membership_allowlist (email, enabled, approved_by) VALUES ($1, true, $2)
-         ON CONFLICT (email) DO UPDATE SET enabled = true, approved_by = EXCLUDED.approved_by`, [email, request.auth!.userId],
+         ON CONFLICT (email) DO UPDATE SET enabled = true, approved_by = EXCLUDED.approved_by`,
+        [email, request.auth!.userId],
       );
-      await audit(client, request.auth!, 'ALLOWLIST_ENABLED', 'ALLOWLIST', null, { email });
+      await audit(
+        client,
+        request.auth!,
+        'ALLOWLIST_ENABLED',
+        'ALLOWLIST',
+        null,
+        { email },
+      );
     });
     response.status(201).json({ data: { email, enabled: true } });
-  } catch { response.status(503).json({ error: { code: 'ALLOWLIST_UPDATE_FAILED', message: 'The allowlist entry could not be saved.' } }); }
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'ALLOWLIST_UPDATE_FAILED',
+        message: 'The allowlist entry could not be saved.',
+      },
+    });
+  }
 });
 
 router.patch('/allowlist/:email', async (request, response) => {
   const parsed = z.object({ enabled: z.boolean() }).safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   const email = decodeURIComponent(request.params.email!).trim().toLowerCase();
-  if (!z.string().email().safeParse(email).success) return sendError(response, 422, 'INVALID_EMAIL', 'Provide a valid email address.');
-  if (!parsed.data.enabled && email === request.auth!.email) return sendError(response, 409, 'SELF_ALLOWLIST_DISABLE', 'Sign in with another administrator before disabling your account.');
+  if (!z.string().email().safeParse(email).success)
+    return sendError(
+      response,
+      422,
+      'INVALID_EMAIL',
+      'Provide a valid email address.',
+    );
+  if (!parsed.data.enabled && email === request.auth!.email)
+    return sendError(
+      response,
+      409,
+      'SELF_ALLOWLIST_DISABLE',
+      'Sign in with another administrator before disabling your account.',
+    );
   try {
     const result = await inTransaction(async (client) => {
-      const updated = await client.query('UPDATE membership_allowlist SET enabled = $1 WHERE email = $2 RETURNING email, enabled', [parsed.data.enabled, email]);
-      if (!updated.rowCount) throw new AdminFailure(404, 'ALLOWLIST_NOT_FOUND', 'Allowlist entry not found.');
-      await audit(client, request.auth!, parsed.data.enabled ? 'ALLOWLIST_ENABLED' : 'ALLOWLIST_DISABLED', 'ALLOWLIST', null, { email });
+      const updated = await client.query(
+        'UPDATE membership_allowlist SET enabled = $1 WHERE email = $2 RETURNING email, enabled',
+        [parsed.data.enabled, email],
+      );
+      if (!updated.rowCount)
+        throw new AdminFailure(
+          404,
+          'ALLOWLIST_NOT_FOUND',
+          'Allowlist entry not found.',
+        );
+      await audit(
+        client,
+        request.auth!,
+        parsed.data.enabled ? 'ALLOWLIST_ENABLED' : 'ALLOWLIST_DISABLED',
+        'ALLOWLIST',
+        null,
+        { email },
+      );
       return updated.rows[0];
     });
     response.json({ data: result });
-  } catch (error) { sendAdminFailure(response, error, 'The allowlist entry could not be updated.'); }
+  } catch (error) {
+    sendAdminFailure(
+      response,
+      error,
+      'The allowlist entry could not be updated.',
+    );
+  }
 });
 
 router.get('/taxonomy', async (_request, response) => {
   try {
-    const result = await query(`SELECT d.id AS domain_id, d.slug AS domain_slug, d.name AS domain_name, d.category,
+    const result =
+      await query(`SELECT d.id AS domain_id, d.slug AS domain_slug, d.name AS domain_name, d.category,
       d.enabled AS domain_enabled, d.sort_order AS domain_sort_order, s.id AS subdomain_id, s.slug AS subdomain_slug,
       s.name AS subdomain_name, s.enabled AS subdomain_enabled, s.sort_order AS subdomain_sort_order
       FROM domains d LEFT JOIN subdomains s ON s.domain_id = d.id ORDER BY d.sort_order, d.name, s.sort_order, s.name`);
     response.json({ data: result.rows });
-  } catch { response.status(503).json({ error: { code: 'TAXONOMY_UNAVAILABLE', message: 'The question taxonomy could not be loaded.' } }); }
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'TAXONOMY_UNAVAILABLE',
+        message: 'The question taxonomy could not be loaded.',
+      },
+    });
+  }
 });
 
 router.post('/taxonomy/domains', async (request, response) => {
-  const parsed = z.object({ slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80), name: z.string().trim().min(2).max(120), category: z.enum(['TECHNICAL', 'DESIGN', 'MANAGEMENT']), sortOrder: z.number().int().min(0).max(10000).default(0) }).safeParse(request.body);
+  const parsed = z
+    .object({
+      slug: z
+        .string()
+        .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+        .max(80),
+      name: z.string().trim().min(2).max(120),
+      category: z.enum(['TECHNICAL', 'DESIGN', 'MANAGEMENT']),
+      sortOrder: z.number().int().min(0).max(10000).default(0),
+    })
+    .safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   try {
     const data = await inTransaction(async (client) => {
-      const created = await client.query(`INSERT INTO domains (slug, name, category, sort_order) VALUES ($1, $2, $3, $4) RETURNING id, slug, name, category, enabled, sort_order`, [parsed.data.slug, parsed.data.name, parsed.data.category, parsed.data.sortOrder]);
-      await audit(client, request.auth!, 'TAXONOMY_DOMAIN_CREATED', 'DOMAIN', created.rows[0].id, { slug: parsed.data.slug, category: parsed.data.category });
+      const created = await client.query(
+        `INSERT INTO domains (slug, name, category, sort_order) VALUES ($1, $2, $3, $4) RETURNING id, slug, name, category, enabled, sort_order`,
+        [
+          parsed.data.slug,
+          parsed.data.name,
+          parsed.data.category,
+          parsed.data.sortOrder,
+        ],
+      );
+      await audit(
+        client,
+        request.auth!,
+        'TAXONOMY_DOMAIN_CREATED',
+        'DOMAIN',
+        created.rows[0].id,
+        { slug: parsed.data.slug, category: parsed.data.category },
+      );
       return created.rows[0];
     });
     response.status(201).json({ data });
-  } catch (error) { sendAdminFailure(response, error, 'The domain could not be created.'); }
+  } catch (error) {
+    sendAdminFailure(response, error, 'The domain could not be created.');
+  }
 });
 
 router.patch('/taxonomy/domains/:id', async (request, response) => {
-  const parsed = z.object({ name: z.string().trim().min(2).max(120).optional(), enabled: z.boolean().optional(), sortOrder: z.number().int().min(0).max(10000).optional() }).refine((value) => Object.keys(value).length > 0).safeParse(request.body);
+  const parsed = z
+    .object({
+      name: z.string().trim().min(2).max(120).optional(),
+      enabled: z.boolean().optional(),
+      sortOrder: z.number().int().min(0).max(10000).optional(),
+    })
+    .refine((value) => Object.keys(value).length > 0)
+    .safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   try {
     const data = await inTransaction(async (client) => {
-      const updated = await client.query(`UPDATE domains SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), sort_order = COALESCE($4, sort_order) WHERE id = $1 RETURNING id, slug, name, category, enabled, sort_order`, [request.params.id, parsed.data.name ?? null, parsed.data.enabled ?? null, parsed.data.sortOrder ?? null]);
-      if (!updated.rowCount) throw new AdminFailure(404, 'DOMAIN_NOT_FOUND', 'Domain not found.');
-      await audit(client, request.auth!, 'TAXONOMY_DOMAIN_UPDATED', 'DOMAIN', request.params.id!, parsed.data);
+      const updated = await client.query(
+        `UPDATE domains SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), sort_order = COALESCE($4, sort_order) WHERE id = $1 RETURNING id, slug, name, category, enabled, sort_order`,
+        [
+          request.params.id,
+          parsed.data.name ?? null,
+          parsed.data.enabled ?? null,
+          parsed.data.sortOrder ?? null,
+        ],
+      );
+      if (!updated.rowCount)
+        throw new AdminFailure(404, 'DOMAIN_NOT_FOUND', 'Domain not found.');
+      await audit(
+        client,
+        request.auth!,
+        'TAXONOMY_DOMAIN_UPDATED',
+        'DOMAIN',
+        request.params.id!,
+        parsed.data,
+      );
       return updated.rows[0];
     });
     response.json({ data });
-  } catch (error) { sendAdminFailure(response, error, 'The domain could not be updated.'); }
+  } catch (error) {
+    sendAdminFailure(response, error, 'The domain could not be updated.');
+  }
 });
 
 router.post('/taxonomy/subdomains', async (request, response) => {
-  const parsed = z.object({ domainSlug: z.string().min(1), slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80), name: z.string().trim().min(2).max(120), sortOrder: z.number().int().min(0).max(10000).default(0) }).safeParse(request.body);
+  const parsed = z
+    .object({
+      domainSlug: z.string().min(1),
+      slug: z
+        .string()
+        .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+        .max(80),
+      name: z.string().trim().min(2).max(120),
+      sortOrder: z.number().int().min(0).max(10000).default(0),
+    })
+    .safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   try {
     const data = await inTransaction(async (client) => {
-      const created = await client.query(`INSERT INTO subdomains (domain_id, slug, name, sort_order)
+      const created = await client.query(
+        `INSERT INTO subdomains (domain_id, slug, name, sort_order)
         SELECT id, $2, $3, $4 FROM domains WHERE slug = $1 AND enabled
-        RETURNING id, domain_id, slug, name, enabled, sort_order`, [parsed.data.domainSlug, parsed.data.slug, parsed.data.name, parsed.data.sortOrder]);
-      if (!created.rowCount) throw new AdminFailure(422, 'DOMAIN_REQUIRED', 'Choose an enabled domain.');
-      await audit(client, request.auth!, 'TAXONOMY_SUBDOMAIN_CREATED', 'SUBDOMAIN', created.rows[0].id, { domainSlug: parsed.data.domainSlug, slug: parsed.data.slug });
+        RETURNING id, domain_id, slug, name, enabled, sort_order`,
+        [
+          parsed.data.domainSlug,
+          parsed.data.slug,
+          parsed.data.name,
+          parsed.data.sortOrder,
+        ],
+      );
+      if (!created.rowCount)
+        throw new AdminFailure(
+          422,
+          'DOMAIN_REQUIRED',
+          'Choose an enabled domain.',
+        );
+      await audit(
+        client,
+        request.auth!,
+        'TAXONOMY_SUBDOMAIN_CREATED',
+        'SUBDOMAIN',
+        created.rows[0].id,
+        { domainSlug: parsed.data.domainSlug, slug: parsed.data.slug },
+      );
       return created.rows[0];
     });
     response.status(201).json({ data });
-  } catch (error) { sendAdminFailure(response, error, 'The subdomain could not be created.'); }
+  } catch (error) {
+    sendAdminFailure(response, error, 'The subdomain could not be created.');
+  }
 });
 
 router.patch('/taxonomy/subdomains/:id', async (request, response) => {
-  const parsed = z.object({ name: z.string().trim().min(2).max(120).optional(), enabled: z.boolean().optional(), sortOrder: z.number().int().min(0).max(10000).optional() }).refine((value) => Object.keys(value).length > 0).safeParse(request.body);
+  const parsed = z
+    .object({
+      name: z.string().trim().min(2).max(120).optional(),
+      enabled: z.boolean().optional(),
+      sortOrder: z.number().int().min(0).max(10000).optional(),
+    })
+    .refine((value) => Object.keys(value).length > 0)
+    .safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   try {
     const data = await inTransaction(async (client) => {
-      const updated = await client.query(`UPDATE subdomains SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), sort_order = COALESCE($4, sort_order) WHERE id = $1 RETURNING id, domain_id, slug, name, enabled, sort_order`, [request.params.id, parsed.data.name ?? null, parsed.data.enabled ?? null, parsed.data.sortOrder ?? null]);
-      if (!updated.rowCount) throw new AdminFailure(404, 'SUBDOMAIN_NOT_FOUND', 'Subdomain not found.');
-      await audit(client, request.auth!, 'TAXONOMY_SUBDOMAIN_UPDATED', 'SUBDOMAIN', request.params.id!, parsed.data);
+      const updated = await client.query(
+        `UPDATE subdomains SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), sort_order = COALESCE($4, sort_order) WHERE id = $1 RETURNING id, domain_id, slug, name, enabled, sort_order`,
+        [
+          request.params.id,
+          parsed.data.name ?? null,
+          parsed.data.enabled ?? null,
+          parsed.data.sortOrder ?? null,
+        ],
+      );
+      if (!updated.rowCount)
+        throw new AdminFailure(
+          404,
+          'SUBDOMAIN_NOT_FOUND',
+          'Subdomain not found.',
+        );
+      await audit(
+        client,
+        request.auth!,
+        'TAXONOMY_SUBDOMAIN_UPDATED',
+        'SUBDOMAIN',
+        request.params.id!,
+        parsed.data,
+      );
       return updated.rows[0];
     });
     response.json({ data });
-  } catch (error) { sendAdminFailure(response, error, 'The subdomain could not be updated.'); }
+  } catch (error) {
+    sendAdminFailure(response, error, 'The subdomain could not be updated.');
+  }
 });
 
-const roundSettingsSchema = z.object({
-  enabled: z.boolean(),
-  allowedTypes: z.array(z.enum(['MCQ', 'CODING', 'WRITTEN'])).min(1).max(3),
-  mcqAnswerModes: z.array(z.enum(['single', 'multiple'])).min(1).max(2).refine((values) => new Set(values).size === values.length, 'MCQ answer modes must be unique.'),
-  eligibleSubdomainIds: z.array(z.uuid()).refine((values) => new Set(values).size === values.length, 'Subdomains must be unique.'),
-  minDurationSeconds: z.number().int().min(1).max(86400),
-  maxDurationSeconds: z.number().int().min(1).max(86400),
-  openAt: z.string().datetime({ offset: true }).nullable(),
-  closeAt: z.string().datetime({ offset: true }).nullable(),
-  timezone: z.string().min(1).max(100),
-}).superRefine((value, context) => {
-  if (value.openAt && value.closeAt && Date.parse(value.closeAt) <= Date.parse(value.openAt)) {
-    context.addIssue({ code: 'custom', path: ['closeAt'], message: 'Closing time must be later than opening time.' });
-  }
-  if (value.maxDurationSeconds < value.minDurationSeconds) {
-    context.addIssue({ code: 'custom', path: ['maxDurationSeconds'], message: 'Maximum duration must be at least the minimum duration.' });
-  }
-  try { new Intl.DateTimeFormat('en', { timeZone: value.timezone }); }
-  catch { context.addIssue({ code: 'custom', path: ['timezone'], message: 'Choose a valid time zone.' }); }
-});
+const roundSettingsSchema = z
+  .object({
+    enabled: z.boolean(),
+    allowedTypes: z
+      .array(z.enum(['MCQ', 'CODING', 'WRITTEN']))
+      .min(1)
+      .max(3),
+    mcqAnswerModes: z
+      .array(z.enum(['single', 'multiple']))
+      .min(1)
+      .max(2)
+      .refine(
+        (values) => new Set(values).size === values.length,
+        'MCQ answer modes must be unique.',
+      ),
+    eligibleSubdomainIds: z
+      .array(z.uuid())
+      .refine(
+        (values) => new Set(values).size === values.length,
+        'Subdomains must be unique.',
+      ),
+    minDurationSeconds: z.number().int().min(1).max(86400),
+    maxDurationSeconds: z.number().int().min(1).max(86400),
+    openAt: z.string().datetime({ offset: true }).nullable(),
+    closeAt: z.string().datetime({ offset: true }).nullable(),
+    timezone: z.string().min(1).max(100),
+  })
+  .superRefine((value, context) => {
+    if (
+      value.openAt &&
+      value.closeAt &&
+      Date.parse(value.closeAt) <= Date.parse(value.openAt)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['closeAt'],
+        message: 'Closing time must be later than opening time.',
+      });
+    }
+    if (value.maxDurationSeconds < value.minDurationSeconds) {
+      context.addIssue({
+        code: 'custom',
+        path: ['maxDurationSeconds'],
+        message: 'Maximum duration must be at least the minimum duration.',
+      });
+    }
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: value.timezone });
+    } catch {
+      context.addIssue({
+        code: 'custom',
+        path: ['timezone'],
+        message: 'Choose a valid time zone.',
+      });
+    }
+  });
 
 router.get('/rounds', async (_request, response) => {
   try {
-    const result = await query(`SELECT r.code, r.label, r.enabled, array_to_json(r.allowed_types) AS allowed_types, r.mcq_answer_modes, r.min_duration_seconds, r.max_duration_seconds, r.open_at, r.close_at, r.timezone,
+    const result =
+      await query(`SELECT r.code, r.label, r.enabled, array_to_json(r.allowed_types) AS allowed_types, r.mcq_answer_modes, r.min_duration_seconds, r.max_duration_seconds, r.open_at, r.close_at, r.timezone,
         COALESCE(array_agg(rs.subdomain_id) FILTER (WHERE rs.subdomain_id IS NOT NULL), ARRAY[]::uuid[]) AS eligible_subdomain_ids
       FROM rounds r LEFT JOIN round_subdomains rs ON rs.round_id = r.id
       GROUP BY r.id ORDER BY r.code`);
     response.json({ data: result.rows });
   } catch (error) {
     console.error('[admin] failed to load round settings', error);
-    response.status(503).json({ error: { code: 'ROUND_SETTINGS_UNAVAILABLE', message: 'Round settings could not be loaded. Check that database migrations are current, then retry.' } });
+    response.status(503).json({
+      error: {
+        code: 'ROUND_SETTINGS_UNAVAILABLE',
+        message:
+          'Round settings could not be loaded. Check that database migrations are current, then retry.',
+      },
+    });
   }
 });
 
 router.put('/rounds/:code', async (request, response) => {
   const code = String(request.params.code).toUpperCase();
-  if (code !== 'R0' && code !== 'R1') return response.status(404).json({ error: { code: 'ROUND_NOT_FOUND', message: 'Round not found.' } });
+  if (code !== 'R0' && code !== 'R1')
+    return response.status(404).json({
+      error: { code: 'ROUND_NOT_FOUND', message: 'Round not found.' },
+    });
   const parsed = roundSettingsSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
-  if (code === 'R0' && (parsed.data.allowedTypes.length !== 1 || parsed.data.allowedTypes[0] !== 'MCQ')) {
-    return response.status(422).json({ error: { code: 'INVALID_ROUND_TYPES', message: 'Round 0 must remain limited to MCQ questions.' } });
+  if (
+    code === 'R0' &&
+    (parsed.data.allowedTypes.length !== 1 ||
+      parsed.data.allowedTypes[0] !== 'MCQ')
+  ) {
+    return response.status(422).json({
+      error: {
+        code: 'INVALID_ROUND_TYPES',
+        message: 'Round 0 must remain limited to MCQ questions.',
+      },
+    });
   }
   if (code === 'R0' && parsed.data.eligibleSubdomainIds.length) {
-    return response.status(422).json({ error: { code: 'INVALID_ROUND_SUBDOMAINS', message: 'Round 0 questions are general and cannot be assigned technical subdomains.' } });
+    return response.status(422).json({
+      error: {
+        code: 'INVALID_ROUND_SUBDOMAINS',
+        message:
+          'Round 0 questions are general and cannot be assigned technical subdomains.',
+      },
+    });
   }
   try {
     const saved = await inTransaction(async (client) => {
       if (parsed.data.eligibleSubdomainIds.length) {
-        const eligible = await client.query(`SELECT sd.id FROM subdomains sd JOIN domains d ON d.id = sd.domain_id
-          WHERE sd.id = ANY($1::uuid[]) AND sd.enabled AND d.enabled`, [parsed.data.eligibleSubdomainIds]);
-        if (eligible.rowCount !== parsed.data.eligibleSubdomainIds.length) throw new AdminFailure(422, 'INVALID_ROUND_SUBDOMAINS', 'Choose only enabled subdomains.');
+        const eligible = await client.query(
+          `SELECT sd.id FROM subdomains sd JOIN domains d ON d.id = sd.domain_id
+          WHERE sd.id = ANY($1::uuid[]) AND sd.enabled AND d.enabled`,
+          [parsed.data.eligibleSubdomainIds],
+        );
+        if (eligible.rowCount !== parsed.data.eligibleSubdomainIds.length)
+          throw new AdminFailure(
+            422,
+            'INVALID_ROUND_SUBDOMAINS',
+            'Choose only enabled subdomains.',
+          );
       }
-      const updated = await client.query(`UPDATE rounds SET enabled = $2, allowed_types = $3::question_type[], mcq_answer_modes = $4::text[], min_duration_seconds = $5, max_duration_seconds = $6, open_at = $7, close_at = $8, timezone = $9
+      const updated = await client.query(
+        `UPDATE rounds SET enabled = $2, allowed_types = $3::question_type[], mcq_answer_modes = $4::text[], min_duration_seconds = $5, max_duration_seconds = $6, open_at = $7, close_at = $8, timezone = $9
         WHERE code = $1::question_round RETURNING code, label, enabled, array_to_json(allowed_types) AS allowed_types, mcq_answer_modes, min_duration_seconds, max_duration_seconds, open_at, close_at, timezone`,
-      [code, parsed.data.enabled, parsed.data.allowedTypes, parsed.data.mcqAnswerModes, parsed.data.minDurationSeconds, parsed.data.maxDurationSeconds, parsed.data.openAt, parsed.data.closeAt, parsed.data.timezone]);
-      if (!updated.rowCount) throw new AdminFailure(404, 'ROUND_NOT_FOUND', 'Round not found.');
-      await client.query('DELETE FROM round_subdomains WHERE round_id = (SELECT id FROM rounds WHERE code = $1::question_round)', [code]);
+        [
+          code,
+          parsed.data.enabled,
+          parsed.data.allowedTypes,
+          parsed.data.mcqAnswerModes,
+          parsed.data.minDurationSeconds,
+          parsed.data.maxDurationSeconds,
+          parsed.data.openAt,
+          parsed.data.closeAt,
+          parsed.data.timezone,
+        ],
+      );
+      if (!updated.rowCount)
+        throw new AdminFailure(404, 'ROUND_NOT_FOUND', 'Round not found.');
+      await client.query(
+        'DELETE FROM round_subdomains WHERE round_id = (SELECT id FROM rounds WHERE code = $1::question_round)',
+        [code],
+      );
       if (parsed.data.eligibleSubdomainIds.length) {
-        await client.query(`INSERT INTO round_subdomains (round_id, subdomain_id)
+        await client.query(
+          `INSERT INTO round_subdomains (round_id, subdomain_id)
           SELECT r.id, selected.id FROM rounds r CROSS JOIN unnest($2::uuid[]) AS selected(id) WHERE r.code = $1::question_round`,
-        [code, parsed.data.eligibleSubdomainIds]);
+          [code, parsed.data.eligibleSubdomainIds],
+        );
       }
-      await audit(client, request.auth!, 'ROUND_SETTINGS_UPDATED', 'ROUND', null, { code, ...parsed.data });
-      return { ...updated.rows[0], eligible_subdomain_ids: parsed.data.eligibleSubdomainIds };
+      await audit(
+        client,
+        request.auth!,
+        'ROUND_SETTINGS_UPDATED',
+        'ROUND',
+        null,
+        { code, ...parsed.data },
+      );
+      return {
+        ...updated.rows[0],
+        eligible_subdomain_ids: parsed.data.eligibleSubdomainIds,
+      };
     });
     response.json({ data: saved });
-  } catch (error) { sendAdminFailure(response, error, 'Round settings could not be saved.'); }
+  } catch (error) {
+    sendAdminFailure(response, error, 'Round settings could not be saved.');
+  }
 });
 
 router.get('/users', async (_request, response) => {
@@ -233,15 +556,28 @@ router.get('/users', async (_request, response) => {
        GROUP BY u.id ORDER BY u.email LIMIT 1000`,
     );
     response.json({ data: result.rows });
-  } catch { response.status(503).json({ error: { code: 'USERS_UNAVAILABLE', message: 'User assignments could not be loaded.' } }); }
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'USERS_UNAVAILABLE',
+        message: 'User assignments could not be loaded.',
+      },
+    });
+  }
 });
 
 router.patch('/users/:id/status', async (request, response) => {
   const parsed = z.object({ enabled: z.boolean() }).safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
-  if (!z.uuid().safeParse(request.params.id).success) return sendError(response, 404, 'USER_NOT_FOUND', 'User not found.');
+  if (!z.uuid().safeParse(request.params.id).success)
+    return sendError(response, 404, 'USER_NOT_FOUND', 'User not found.');
   if (!parsed.data.enabled && request.params.id === request.auth!.userId) {
-    return sendError(response, 409, 'SELF_DISABLE', 'Sign in with another administrator before disabling your account.');
+    return sendError(
+      response,
+      409,
+      'SELF_DISABLE',
+      'Sign in with another administrator before disabling your account.',
+    );
   }
   try {
     const updated = await inTransaction(async (client) => {
@@ -249,91 +585,272 @@ router.patch('/users/:id/status', async (request, response) => {
       // cannot be disabled while another admin is being demoted concurrently.
       await client.query('LOCK TABLE role_assignments IN EXCLUSIVE MODE');
       const target = await client.query<{ id: string; enabled: boolean }>(
-        'SELECT id, enabled FROM users WHERE id = $1 FOR UPDATE', [request.params.id],
+        'SELECT id, enabled FROM users WHERE id = $1 FOR UPDATE',
+        [request.params.id],
       );
-      if (!target.rows[0]) throw new AdminFailure(404, 'USER_NOT_FOUND', 'User not found.');
+      if (!target.rows[0])
+        throw new AdminFailure(404, 'USER_NOT_FOUND', 'User not found.');
       if (target.rows[0].enabled === parsed.data.enabled) return target.rows[0];
       if (!parsed.data.enabled) {
-        const admin = await client.query('SELECT 1 FROM role_assignments WHERE user_id = $1 AND role IN (\'ADMIN\', \'COMMUNITY_LEAD\')', [request.params.id]);
+        const admin = await client.query(
+          "SELECT 1 FROM role_assignments WHERE user_id = $1 AND role IN ('ADMIN', 'COMMUNITY_LEAD')",
+          [request.params.id],
+        );
         if (admin.rowCount) {
           const activeAdmins = await client.query<{ count: number }>(
             `SELECT count(DISTINCT ra.user_id)::int AS count FROM role_assignments ra
              JOIN users u ON u.id = ra.user_id AND u.enabled = true WHERE ra.role IN ('ADMIN', 'COMMUNITY_LEAD')`,
           );
-          if ((activeAdmins.rows[0]?.count ?? 0) <= 1) throw new AdminFailure(409, 'LAST_ACTIVE_ADMIN', 'At least one enabled administrator must remain.');
+          if ((activeAdmins.rows[0]?.count ?? 0) <= 1)
+            throw new AdminFailure(
+              409,
+              'LAST_ACTIVE_ADMIN',
+              'At least one enabled administrator must remain.',
+            );
         }
       }
       const result = await client.query<{ id: string; enabled: boolean }>(
         'UPDATE users SET enabled = $1, updated_at = now() WHERE id = $2 RETURNING id, enabled',
         [parsed.data.enabled, request.params.id],
       );
-      await audit(client, request.auth!, parsed.data.enabled ? 'USER_ENABLED' : 'USER_DISABLED', 'USER', request.params.id!, { enabled: parsed.data.enabled });
+      await audit(
+        client,
+        request.auth!,
+        parsed.data.enabled ? 'USER_ENABLED' : 'USER_DISABLED',
+        'USER',
+        request.params.id!,
+        { enabled: parsed.data.enabled },
+      );
       return result.rows[0]!;
     });
     response.json({ data: updated });
-  } catch (error) { sendAdminFailure(response, error, 'The account status could not be updated.'); }
+  } catch (error) {
+    sendAdminFailure(
+      response,
+      error,
+      'The account status could not be updated.',
+    );
+  }
 });
 
-const roleAssignmentsSchema = z.object({ roles: z.array(z.union([
-  z.object({ role: z.literal('MEMBER') }),
-  z.object({ role: z.enum(['ADMIN', 'COMMUNITY_LEAD']) }),
-  z.object({ role: z.literal('DOMAIN_LEAD'), scope: z.literal('R0_GENERAL'), domainId: z.uuid() }),
-  z.object({ role: z.literal('DOMAIN_LEAD'), scope: z.literal('R1_SUBDOMAIN'), subdomainId: z.uuid() }),
-])).max(20), cohortKey: z.string().trim().min(1).max(120).nullable().optional() });
+const roleAssignmentsSchema = z.object({
+  roles: z
+    .array(
+      z.union([
+        z.object({ role: z.literal('MEMBER') }),
+        z.object({ role: z.enum(['ADMIN', 'COMMUNITY_LEAD']) }),
+        z.object({
+          role: z.literal('DOMAIN_LEAD'),
+          scope: z.literal('R0_GENERAL'),
+          domainId: z.uuid(),
+        }),
+        z.object({
+          role: z.literal('DOMAIN_LEAD'),
+          scope: z.literal('R1_SUBDOMAIN'),
+          subdomainId: z.uuid(),
+        }),
+      ]),
+    )
+    .max(20),
+  cohortKey: z.string().trim().min(1).max(120).nullable().optional(),
+});
 
 router.put('/users/:id/roles', async (request, response) => {
   const parsed = roleAssignmentsSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
-  if (!z.uuid().safeParse(request.params.id).success) return sendError(response, 404, 'USER_NOT_FOUND', 'User not found.');
-  const incoming = parsed.data.roles.some((item) => item.role === 'MEMBER') ? parsed.data.roles : [{ role: 'MEMBER' as const }, ...parsed.data.roles];
+  if (!z.uuid().safeParse(request.params.id).success)
+    return sendError(response, 404, 'USER_NOT_FOUND', 'User not found.');
+  const incoming = parsed.data.roles.some((item) => item.role === 'MEMBER')
+    ? parsed.data.roles
+    : [{ role: 'MEMBER' as const }, ...parsed.data.roles];
   try {
     const result = await inTransaction(async (client) => {
       await client.query('LOCK TABLE role_assignments IN EXCLUSIVE MODE');
-      const target = await client.query<{ id: string; cohort_key: string | null; enabled: boolean }>('SELECT id, cohort_key, enabled FROM users WHERE id = $1 FOR UPDATE', [request.params.id]);
-      if (!target.rows[0]) throw new AdminFailure(404, 'USER_NOT_FOUND', 'User not found.');
-      const previousAdmin = await client.query('SELECT 1 FROM role_assignments WHERE user_id = $1 AND role IN (\'ADMIN\', \'COMMUNITY_LEAD\')', [request.params.id]);
-      if (previousAdmin.rowCount && !incoming.some((item) => item.role === 'ADMIN' || item.role === 'COMMUNITY_LEAD')) {
-        const count = await client.query<{ count: number }>(`SELECT count(DISTINCT ra.user_id)::int AS count FROM role_assignments ra JOIN users u ON u.id = ra.user_id AND u.enabled = true WHERE ra.role IN ('ADMIN', 'COMMUNITY_LEAD')`);
-        if (target.rows[0].enabled && (count.rows[0]?.count ?? 0) <= 1) throw new AdminFailure(409, 'LAST_ACTIVE_ADMIN', 'At least one enabled administrator must remain.');
+      const target = await client.query<{
+        id: string;
+        cohort_key: string | null;
+        enabled: boolean;
+      }>('SELECT id, cohort_key, enabled FROM users WHERE id = $1 FOR UPDATE', [
+        request.params.id,
+      ]);
+      if (!target.rows[0])
+        throw new AdminFailure(404, 'USER_NOT_FOUND', 'User not found.');
+      const previousAdmin = await client.query(
+        "SELECT 1 FROM role_assignments WHERE user_id = $1 AND role IN ('ADMIN', 'COMMUNITY_LEAD')",
+        [request.params.id],
+      );
+      if (
+        previousAdmin.rowCount &&
+        !incoming.some(
+          (item) => item.role === 'ADMIN' || item.role === 'COMMUNITY_LEAD',
+        )
+      ) {
+        const count = await client.query<{ count: number }>(
+          `SELECT count(DISTINCT ra.user_id)::int AS count FROM role_assignments ra JOIN users u ON u.id = ra.user_id AND u.enabled = true WHERE ra.role IN ('ADMIN', 'COMMUNITY_LEAD')`,
+        );
+        if (target.rows[0].enabled && (count.rows[0]?.count ?? 0) <= 1)
+          throw new AdminFailure(
+            409,
+            'LAST_ACTIVE_ADMIN',
+            'At least one enabled administrator must remain.',
+          );
       }
-      await client.query('DELETE FROM role_assignments WHERE user_id = $1', [request.params.id]);
-      const cohortKey = parsed.data.cohortKey === undefined ? target.rows[0].cohort_key : parsed.data.cohortKey;
-      await client.query('UPDATE users SET cohort_key = $1, updated_at = now() WHERE id = $2', [cohortKey, request.params.id]);
+      await client.query('DELETE FROM role_assignments WHERE user_id = $1', [
+        request.params.id,
+      ]);
+      const cohortKey =
+        parsed.data.cohortKey === undefined
+          ? target.rows[0].cohort_key
+          : parsed.data.cohortKey;
+      await client.query(
+        'UPDATE users SET cohort_key = $1, updated_at = now() WHERE id = $2',
+        [cohortKey, request.params.id],
+      );
       for (const assignment of incoming) {
-        if (assignment.role === 'MEMBER' || assignment.role === 'ADMIN' || assignment.role === 'COMMUNITY_LEAD') {
-          await client.query('INSERT INTO role_assignments (user_id, role, scope, created_by) VALUES ($1, $2::user_role, \'NONE\', $3)', [request.params.id, assignment.role, request.auth!.userId]);
-        } else if (assignment.role === 'DOMAIN_LEAD' && assignment.scope === 'R0_GENERAL') {
-          const domain = await client.query<{ id: string }>('SELECT id FROM domains WHERE id = $1 AND enabled', [assignment.domainId]);
-          if (!domain.rows[0]) throw new AdminFailure(422, 'INVALID_DOMAIN', 'Choose an enabled domain for the Round 0 assignment.');
-          await client.query(`INSERT INTO role_assignments (user_id, role, scope, domain_id, created_by) VALUES ($1, 'DOMAIN_LEAD', 'R0_GENERAL', $2, $3)`, [request.params.id, domain.rows[0].id, request.auth!.userId]);
-        } else if (assignment.role === 'DOMAIN_LEAD' && assignment.scope === 'R1_SUBDOMAIN') {
-          const subdomain = await client.query<{ id: string; domain_id: string }>(`SELECT sd.id, sd.domain_id FROM subdomains sd JOIN domains d ON d.id = sd.domain_id WHERE d.enabled AND sd.id = $1 AND sd.enabled`, [assignment.subdomainId]);
-          if (!subdomain.rows[0]) throw new AdminFailure(422, 'INVALID_SUBDOMAIN', 'Choose an enabled subdomain.');
-          await client.query(`INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by) VALUES ($1, 'DOMAIN_LEAD', 'R1_SUBDOMAIN', $2, $3, $4)`, [request.params.id, subdomain.rows[0].domain_id, subdomain.rows[0].id, request.auth!.userId]);
+        if (
+          assignment.role === 'MEMBER' ||
+          assignment.role === 'ADMIN' ||
+          assignment.role === 'COMMUNITY_LEAD'
+        ) {
+          await client.query(
+            "INSERT INTO role_assignments (user_id, role, scope, created_by) VALUES ($1, $2::user_role, 'NONE', $3)",
+            [request.params.id, assignment.role, request.auth!.userId],
+          );
+        } else if (
+          assignment.role === 'DOMAIN_LEAD' &&
+          assignment.scope === 'R0_GENERAL'
+        ) {
+          const domain = await client.query<{ id: string }>(
+            'SELECT id FROM domains WHERE id = $1 AND enabled',
+            [assignment.domainId],
+          );
+          if (!domain.rows[0])
+            throw new AdminFailure(
+              422,
+              'INVALID_DOMAIN',
+              'Choose an enabled domain for the Round 0 assignment.',
+            );
+          await client.query(
+            `INSERT INTO role_assignments (user_id, role, scope, domain_id, created_by) VALUES ($1, 'DOMAIN_LEAD', 'R0_GENERAL', $2, $3)`,
+            [request.params.id, domain.rows[0].id, request.auth!.userId],
+          );
+        } else if (
+          assignment.role === 'DOMAIN_LEAD' &&
+          assignment.scope === 'R1_SUBDOMAIN'
+        ) {
+          const subdomain = await client.query<{
+            id: string;
+            domain_id: string;
+          }>(
+            `SELECT sd.id, sd.domain_id FROM subdomains sd JOIN domains d ON d.id = sd.domain_id WHERE d.enabled AND sd.id = $1 AND sd.enabled`,
+            [assignment.subdomainId],
+          );
+          if (!subdomain.rows[0])
+            throw new AdminFailure(
+              422,
+              'INVALID_SUBDOMAIN',
+              'Choose an enabled subdomain.',
+            );
+          await client.query(
+            `INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id, created_by) VALUES ($1, 'DOMAIN_LEAD', 'R1_SUBDOMAIN', $2, $3, $4)`,
+            [
+              request.params.id,
+              subdomain.rows[0].domain_id,
+              subdomain.rows[0].id,
+              request.auth!.userId,
+            ],
+          );
         }
       }
-      await audit(client, request.auth!, 'USER_ACCESS_UPDATED', 'USER', request.params.id!, { roles: incoming, cohortKey });
+      await audit(
+        client,
+        request.auth!,
+        'USER_ACCESS_UPDATED',
+        'USER',
+        request.params.id!,
+        { roles: incoming, cohortKey },
+      );
       return incoming;
     });
     response.json({ data: { userId: request.params.id, roles: result } });
-  } catch (error) { sendAdminFailure(response, error, 'Role assignments could not be saved.'); }
+  } catch (error) {
+    sendAdminFailure(response, error, 'Role assignments could not be saved.');
+  }
 });
 
-const policySchema = z.object({
-  round: z.enum(['R0', 'R1']), scopeType: z.enum(['ROUND', 'DOMAIN', 'SUBDOMAIN', 'COHORT']),
-  domainSlug: z.string().optional(), subdomainSlug: z.string().optional(), cohortKey: z.string().max(120).optional(),
-  timezone: z.string().min(1).max(80).refine((timezone) => { try { new Intl.DateTimeFormat('en', { timeZone: timezone }); return true; } catch { return false; } }, 'Choose a valid IANA timezone.'), minCount: z.number().int().min(0), recommendedCount: z.number().int().min(0).nullable(),
-  countingRule: z.enum(['SUBMITTED', 'LEAD_APPROVED', 'FULLY_APPROVED']),
-  opensAt: z.string().datetime().nullable(), deadline: z.string().datetime().nullable(),
-  lateSubmissionRule: z.enum(['CLOSE', 'WARN', 'ADMIN_EXCEPTION']),
-  revisionAfterDeadlineRule: z.enum(['ALLOW', 'ADMIN_EXCEPTION']), enabled: z.boolean(),
-}).refine((item) => item.recommendedCount === null || item.recommendedCount >= item.minCount, { path: ['recommendedCount'], message: 'Recommended count must be at least the minimum.' })
-  .refine((item) => item.scopeType !== 'ROUND' || (!item.domainSlug && !item.subdomainSlug && !item.cohortKey), { message: 'Round policies cannot have a domain, subdomain, or cohort scope.' })
-  .refine((item) => item.scopeType !== 'DOMAIN' || (Boolean(item.domainSlug) && !item.subdomainSlug && !item.cohortKey), { message: 'Domain policies need only a domain scope.' })
-  .refine((item) => item.scopeType !== 'SUBDOMAIN' || (Boolean(item.subdomainSlug) && !item.cohortKey), { message: 'Subdomain policies require a subdomain.' })
-  .refine((item) => item.scopeType !== 'SUBDOMAIN' || item.round === 'R1', { message: 'Subdomain contribution policies are available for Round 1 only.' })
-  .refine((item) => item.scopeType !== 'COHORT' || Boolean(item.cohortKey), { message: 'Cohort policies require a cohort key.' })
-  .refine((item) => !item.opensAt || !item.deadline || new Date(item.deadline) > new Date(item.opensAt), { path: ['deadline'], message: 'Deadline must be later than the opening time.' });
+const policySchema = z
+  .object({
+    round: z.enum(['R0', 'R1']),
+    scopeType: z.enum(['ROUND', 'DOMAIN', 'SUBDOMAIN', 'COHORT']),
+    domainSlug: z.string().optional(),
+    subdomainSlug: z.string().optional(),
+    cohortKey: z.string().max(120).optional(),
+    timezone: z
+      .string()
+      .min(1)
+      .max(80)
+      .refine((timezone) => {
+        try {
+          new Intl.DateTimeFormat('en', { timeZone: timezone });
+          return true;
+        } catch {
+          return false;
+        }
+      }, 'Choose a valid IANA timezone.'),
+    minCount: z.number().int().min(0),
+    recommendedCount: z.number().int().min(0).nullable(),
+    countingRule: z.enum(['SUBMITTED', 'LEAD_APPROVED', 'FULLY_APPROVED']),
+    opensAt: z.string().datetime().nullable(),
+    deadline: z.string().datetime().nullable(),
+    lateSubmissionRule: z.enum(['CLOSE', 'WARN', 'ADMIN_EXCEPTION']),
+    revisionAfterDeadlineRule: z.enum(['ALLOW', 'ADMIN_EXCEPTION']),
+    enabled: z.boolean(),
+  })
+  .refine(
+    (item) =>
+      item.recommendedCount === null || item.recommendedCount >= item.minCount,
+    {
+      path: ['recommendedCount'],
+      message: 'Recommended count must be at least the minimum.',
+    },
+  )
+  .refine(
+    (item) =>
+      item.scopeType !== 'ROUND' ||
+      (!item.domainSlug && !item.subdomainSlug && !item.cohortKey),
+    {
+      message:
+        'Round policies cannot have a domain, subdomain, or cohort scope.',
+    },
+  )
+  .refine(
+    (item) =>
+      item.scopeType !== 'DOMAIN' ||
+      (Boolean(item.domainSlug) && !item.subdomainSlug && !item.cohortKey),
+    { message: 'Domain policies need only a domain scope.' },
+  )
+  .refine(
+    (item) =>
+      item.scopeType !== 'SUBDOMAIN' ||
+      (Boolean(item.subdomainSlug) && !item.cohortKey),
+    { message: 'Subdomain policies require a subdomain.' },
+  )
+  .refine((item) => item.scopeType !== 'SUBDOMAIN' || item.round === 'R1', {
+    message: 'Subdomain contribution policies are available for Round 1 only.',
+  })
+  .refine((item) => item.scopeType !== 'COHORT' || Boolean(item.cohortKey), {
+    message: 'Cohort policies require a cohort key.',
+  })
+  .refine(
+    (item) =>
+      !item.opensAt ||
+      !item.deadline ||
+      new Date(item.deadline) > new Date(item.opensAt),
+    {
+      path: ['deadline'],
+      message: 'Deadline must be later than the opening time.',
+    },
+  );
 
 router.get('/policies', async (_request, response) => {
   try {
@@ -342,157 +859,424 @@ router.get('/policies', async (_request, response) => {
          p.timezone, p.min_count, p.recommended_count, p.counting_rule, p.opens_at, p.deadline,
          p.late_submission_rule, p.revision_after_deadline_rule, p.enabled
        FROM contribution_policies p JOIN rounds r ON r.id = p.round_id
-       LEFT JOIN domains d ON d.id = p.domain_id LEFT JOIN subdomains s ON s.id = p.subdomain_id ORDER BY r.code, p.scope_type`);
+       LEFT JOIN domains d ON d.id = p.domain_id LEFT JOIN subdomains s ON s.id = p.subdomain_id ORDER BY r.code, p.scope_type`,
+    );
     response.json({ data: result.rows });
-  } catch { response.status(503).json({ error: { code: 'POLICIES_UNAVAILABLE', message: 'Contribution policies could not be loaded.' } }); }
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'POLICIES_UNAVAILABLE',
+        message: 'Contribution policies could not be loaded.',
+      },
+    });
+  }
 });
 
-router.post('/policies', async (request, response) => savePolicy(request, response, null));
-router.patch('/policies/:id', async (request, response) => savePolicy(request, response, request.params.id!));
+router.post('/policies', async (request, response) =>
+  savePolicy(request, response, null),
+);
+router.patch('/policies/:id', async (request, response) =>
+  savePolicy(request, response, request.params.id!),
+);
 router.delete('/policies/:id', async (request, response) => {
   try {
     const deleted = await inTransaction(async (client) => {
-      const selected = await client.query<{ id: string; round: string; scope_type: string; domain_slug: string | null; subdomain_slug: string | null }>(
+      const selected = await client.query<{
+        id: string;
+        round: string;
+        scope_type: string;
+        domain_slug: string | null;
+        subdomain_slug: string | null;
+      }>(
         `SELECT p.id, r.code AS round, p.scope_type, d.slug AS domain_slug, s.slug AS subdomain_slug
          FROM contribution_policies p JOIN rounds r ON r.id = p.round_id
          LEFT JOIN domains d ON d.id = p.domain_id LEFT JOIN subdomains s ON s.id = p.subdomain_id
-         WHERE p.id = $1 FOR UPDATE OF p`, [request.params.id],
+         WHERE p.id = $1 FOR UPDATE OF p`,
+        [request.params.id],
       );
       const policy = selected.rows[0];
-      if (!policy) throw new AdminFailure(404, 'POLICY_NOT_FOUND', 'Contribution policy not found.');
-      await client.query('DELETE FROM contribution_policies WHERE id = $1', [policy.id]);
-      await audit(client, request.auth!, 'CONTRIBUTION_POLICY_DELETED', 'CONTRIBUTION_POLICY', policy.id, {
-        round: policy.round, scopeType: policy.scope_type, domainSlug: policy.domain_slug, subdomainSlug: policy.subdomain_slug,
-      });
+      if (!policy)
+        throw new AdminFailure(
+          404,
+          'POLICY_NOT_FOUND',
+          'Contribution policy not found.',
+        );
+      await client.query('DELETE FROM contribution_policies WHERE id = $1', [
+        policy.id,
+      ]);
+      await audit(
+        client,
+        request.auth!,
+        'CONTRIBUTION_POLICY_DELETED',
+        'CONTRIBUTION_POLICY',
+        policy.id,
+        {
+          round: policy.round,
+          scopeType: policy.scope_type,
+          domainSlug: policy.domain_slug,
+          subdomainSlug: policy.subdomain_slug,
+        },
+      );
       return { id: policy.id, deleted: true };
     });
     response.json({ data: deleted });
-  } catch (error) { sendAdminFailure(response, error, 'Contribution policy could not be deleted.'); }
+  } catch (error) {
+    sendAdminFailure(
+      response,
+      error,
+      'Contribution policy could not be deleted.',
+    );
+  }
 });
 
-async function savePolicy(request: import('express').Request, response: Response, id: string | null): Promise<void> {
+async function savePolicy(
+  request: import('express').Request,
+  response: Response,
+  id: string | null,
+): Promise<void> {
   const parsed = policySchema.safeParse(request.body);
-  if (!parsed.success) { validationError(response, parsed.error); return; }
+  if (!parsed.success) {
+    validationError(response, parsed.error);
+    return;
+  }
   const data = parsed.data;
   try {
     const saved = await inTransaction(async (client) => {
-      const round = await client.query<{ id: string }>('SELECT id FROM rounds WHERE code = $1::question_round', [data.round]);
-      const domain = data.domainSlug ? await client.query<{ id: string }>('SELECT id FROM domains WHERE slug = $1 AND enabled', [data.domainSlug]) : null;
-      const subdomain = data.subdomainSlug ? await client.query<{ id: string; domain_id: string }>(
-        `SELECT s.id, s.domain_id FROM subdomains s JOIN domains d ON d.id = s.domain_id
+      const round = await client.query<{ id: string }>(
+        'SELECT id FROM rounds WHERE code = $1::question_round',
+        [data.round],
+      );
+      const domain = data.domainSlug
+        ? await client.query<{ id: string }>(
+            'SELECT id FROM domains WHERE slug = $1 AND enabled',
+            [data.domainSlug],
+          )
+        : null;
+      const subdomain = data.subdomainSlug
+        ? await client.query<{ id: string; domain_id: string }>(
+            `SELECT s.id, s.domain_id FROM subdomains s JOIN domains d ON d.id = s.domain_id
          JOIN round_subdomains rs ON rs.subdomain_id = s.id JOIN rounds eligible_round ON eligible_round.id = rs.round_id
-         WHERE s.slug = $1 AND eligible_round.code = $2::question_round AND s.enabled AND d.enabled`, [data.subdomainSlug, data.round]) : null;
-      if (!round.rows[0]) throw new AdminFailure(422, 'INVALID_ROUND', 'Choose an enabled round.');
-      if (data.domainSlug && !domain?.rows[0]) throw new AdminFailure(422, 'INVALID_DOMAIN', 'Choose an enabled domain.');
-      if (data.scopeType === 'SUBDOMAIN' && !subdomain?.rows[0]) throw new AdminFailure(422, 'INVALID_SUBDOMAIN', 'Choose a subdomain enabled for the selected round.');
-      const domainId = data.scopeType === 'SUBDOMAIN' ? subdomain?.rows[0]?.domain_id : data.scopeType === 'DOMAIN' ? domain?.rows[0]?.id : null;
+         WHERE s.slug = $1 AND eligible_round.code = $2::question_round AND s.enabled AND d.enabled`,
+            [data.subdomainSlug, data.round],
+          )
+        : null;
+      if (!round.rows[0])
+        throw new AdminFailure(
+          422,
+          'INVALID_ROUND',
+          'Choose an enabled round.',
+        );
+      if (data.domainSlug && !domain?.rows[0])
+        throw new AdminFailure(
+          422,
+          'INVALID_DOMAIN',
+          'Choose an enabled domain.',
+        );
+      if (data.scopeType === 'SUBDOMAIN' && !subdomain?.rows[0])
+        throw new AdminFailure(
+          422,
+          'INVALID_SUBDOMAIN',
+          'Choose a subdomain enabled for the selected round.',
+        );
+      const domainId =
+        data.scopeType === 'SUBDOMAIN'
+          ? subdomain?.rows[0]?.domain_id
+          : data.scopeType === 'DOMAIN'
+            ? domain?.rows[0]?.id
+            : null;
       if (id) {
         const updated = await client.query(
           `UPDATE contribution_policies SET round_id = $1, scope_type = $2, domain_id = $3, subdomain_id = $4,
              cohort_key = $5, timezone = $6, min_count = $7, recommended_count = $8, counting_rule = $9::contribution_counting_rule,
              opens_at = $10, deadline = $11, late_submission_rule = $12, revision_after_deadline_rule = $13,
              enabled = $14, created_by = COALESCE(created_by, $15), updated_at = now() WHERE id = $16 RETURNING id`,
-          [round.rows[0].id, data.scopeType, domainId, subdomain?.rows[0]?.id ?? null, data.scopeType === 'COHORT' ? data.cohortKey : null, data.timezone, data.minCount, data.recommendedCount, data.countingRule, data.opensAt, data.deadline, data.lateSubmissionRule, data.revisionAfterDeadlineRule, data.enabled, request.auth!.userId, id],
+          [
+            round.rows[0].id,
+            data.scopeType,
+            domainId,
+            subdomain?.rows[0]?.id ?? null,
+            data.scopeType === 'COHORT' ? data.cohortKey : null,
+            data.timezone,
+            data.minCount,
+            data.recommendedCount,
+            data.countingRule,
+            data.opensAt,
+            data.deadline,
+            data.lateSubmissionRule,
+            data.revisionAfterDeadlineRule,
+            data.enabled,
+            request.auth!.userId,
+            id,
+          ],
         );
-        if (!updated.rowCount) throw new AdminFailure(404, 'POLICY_NOT_FOUND', 'Contribution policy not found.');
+        if (!updated.rowCount)
+          throw new AdminFailure(
+            404,
+            'POLICY_NOT_FOUND',
+            'Contribution policy not found.',
+          );
       } else {
         await client.query(
           `INSERT INTO contribution_policies (round_id, scope_type, domain_id, subdomain_id, cohort_key, timezone, min_count, recommended_count, counting_rule, opens_at, deadline, late_submission_rule, revision_after_deadline_rule, enabled, created_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::contribution_counting_rule, $10, $11, $12, $13, $14, $15)`,
-          [round.rows[0].id, data.scopeType, domainId, subdomain?.rows[0]?.id ?? null, data.scopeType === 'COHORT' ? data.cohortKey : null, data.timezone, data.minCount, data.recommendedCount, data.countingRule, data.opensAt, data.deadline, data.lateSubmissionRule, data.revisionAfterDeadlineRule, data.enabled, request.auth!.userId],
+          [
+            round.rows[0].id,
+            data.scopeType,
+            domainId,
+            subdomain?.rows[0]?.id ?? null,
+            data.scopeType === 'COHORT' ? data.cohortKey : null,
+            data.timezone,
+            data.minCount,
+            data.recommendedCount,
+            data.countingRule,
+            data.opensAt,
+            data.deadline,
+            data.lateSubmissionRule,
+            data.revisionAfterDeadlineRule,
+            data.enabled,
+            request.auth!.userId,
+          ],
         );
       }
-      await audit(client, request.auth!, id ? 'CONTRIBUTION_POLICY_UPDATED' : 'CONTRIBUTION_POLICY_CREATED', 'CONTRIBUTION_POLICY', id, { round: data.round, scopeType: data.scopeType, countingRule: data.countingRule });
+      await audit(
+        client,
+        request.auth!,
+        id ? 'CONTRIBUTION_POLICY_UPDATED' : 'CONTRIBUTION_POLICY_CREATED',
+        'CONTRIBUTION_POLICY',
+        id,
+        {
+          round: data.round,
+          scopeType: data.scopeType,
+          countingRule: data.countingRule,
+        },
+      );
       return { saved: true };
     });
     response.status(id ? 200 : 201).json({ data: saved });
-  } catch (error) { sendAdminFailure(response, error, 'Contribution policy could not be saved.'); }
+  } catch (error) {
+    sendAdminFailure(
+      response,
+      error,
+      'Contribution policy could not be saved.',
+    );
+  }
 }
 
-const sheetsSchema = z.object({
-  spreadsheetId: z.string().trim().min(10).max(300), round0Tab: z.string().trim().min(1).max(100), round1Tab: z.string().trim().min(1).max(100),
-  enabled: z.boolean(), exportAnswerKeys: z.boolean(), exportExplanations: z.boolean(), exportAttachmentUrls: z.boolean(),
-}).refine((input) => input.round0Tab !== input.round1Tab, { path: ['round1Tab'], message: 'Round 0 and Round 1 must use separate tabs.' });
+const sheetsSchema = z
+  .object({
+    spreadsheetId: z.string().trim().min(10).max(300),
+    round0Tab: z.string().trim().min(1).max(100),
+    round1Tab: z.string().trim().min(1).max(100),
+    enabled: z.boolean(),
+    exportAnswerKeys: z.boolean(),
+    exportExplanations: z.boolean(),
+    exportAttachmentUrls: z.boolean(),
+  })
+  .refine((input) => input.round0Tab !== input.round1Tab, {
+    path: ['round1Tab'],
+    message: 'Round 0 and Round 1 must use separate tabs.',
+  });
 
 router.get('/integrations/sheets', async (_request, response) => {
   try {
-    const result = await query(`SELECT id, spreadsheet_id, round0_tab, round1_tab, enabled, export_answer_keys, export_explanations, export_attachment_urls, updated_at FROM sheet_integrations ORDER BY updated_at DESC LIMIT 1`);
-    response.json({ data: result.rows[0] ?? null, configuredCredential: Boolean(process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON) });
-  } catch { response.status(503).json({ error: { code: 'SHEETS_CONFIG_UNAVAILABLE', message: 'Sheet configuration could not be loaded.' } }); }
+    const result = await query(
+      `SELECT id, spreadsheet_id, round0_tab, round1_tab, enabled, export_answer_keys, export_explanations, export_attachment_urls, updated_at FROM sheet_integrations ORDER BY updated_at DESC LIMIT 1`,
+    );
+    response.json({
+      data: result.rows[0] ?? null,
+      configuredCredential: Boolean(
+        process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON,
+      ),
+    });
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'SHEETS_CONFIG_UNAVAILABLE',
+        message: 'Sheet configuration could not be loaded.',
+      },
+    });
+  }
 });
 
 router.put('/integrations/sheets', async (request, response) => {
   const parsed = sheetsSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   const data = parsed.data;
-  if (data.enabled && !process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON) return sendError(response, 409, 'SHEETS_CREDENTIAL_MISSING', 'Configure the service account credential on the API before enabling synchronization.');
+  if (data.enabled && !process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON)
+    return sendError(
+      response,
+      409,
+      'SHEETS_CREDENTIAL_MISSING',
+      'Configure the service account credential on the API before enabling synchronization.',
+    );
   try {
     const result = await inTransaction(async (client) => {
       await client.query('LOCK TABLE sheet_integrations IN EXCLUSIVE MODE');
-      const existing = await client.query<{ id: string }>('SELECT id FROM sheet_integrations ORDER BY updated_at DESC LIMIT 1');
+      const existing = await client.query<{ id: string }>(
+        'SELECT id FROM sheet_integrations ORDER BY updated_at DESC LIMIT 1',
+      );
       let integrationId: string;
       if (existing.rows[0]) {
         const update = await client.query<{ id: string }>(
           `UPDATE sheet_integrations SET spreadsheet_id = $1, round0_tab = $2, round1_tab = $3, enabled = $4,
              export_answer_keys = $5, export_explanations = $6, export_attachment_urls = $7,
              credential_reference = 'env:GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON', updated_by = $8, updated_at = now() WHERE id = $9 RETURNING id`,
-          [data.spreadsheetId, data.round0Tab, data.round1Tab, data.enabled, data.exportAnswerKeys, data.exportExplanations, data.exportAttachmentUrls, request.auth!.userId, existing.rows[0].id],
+          [
+            data.spreadsheetId,
+            data.round0Tab,
+            data.round1Tab,
+            data.enabled,
+            data.exportAnswerKeys,
+            data.exportExplanations,
+            data.exportAttachmentUrls,
+            request.auth!.userId,
+            existing.rows[0].id,
+          ],
         );
         integrationId = update.rows[0]!.id;
       } else {
         const insert = await client.query<{ id: string }>(
           `INSERT INTO sheet_integrations (spreadsheet_id, round0_tab, round1_tab, enabled, export_answer_keys, export_explanations, export_attachment_urls, credential_reference, updated_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7, 'env:GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON', $8) RETURNING id`,
-          [data.spreadsheetId, data.round0Tab, data.round1Tab, data.enabled, data.exportAnswerKeys, data.exportExplanations, data.exportAttachmentUrls, request.auth!.userId],
+          [
+            data.spreadsheetId,
+            data.round0Tab,
+            data.round1Tab,
+            data.enabled,
+            data.exportAnswerKeys,
+            data.exportExplanations,
+            data.exportAttachmentUrls,
+            request.auth!.userId,
+          ],
         );
         integrationId = insert.rows[0]!.id;
       }
-      if (data.enabled) await client.query(
-        `INSERT INTO sheet_sync_jobs (integration_id, question_id, revision_id)
+      if (data.enabled)
+        await client.query(
+          `INSERT INTO sheet_sync_jobs (integration_id, question_id, revision_id)
          SELECT $1, q.id, q.published_revision_id FROM questions q
          WHERE q.status = 'APPROVED' AND q.deleted_at IS NULL AND q.published_revision_id IS NOT NULL
          ON CONFLICT (integration_id, question_id, revision_id) DO UPDATE
            SET status = 'PENDING', attempts = 0, remote_row_key = NULL, last_error = NULL, next_attempt_at = now(), synced_at = NULL`,
-        [integrationId],
+          [integrationId],
+        );
+      await audit(
+        client,
+        request.auth!,
+        'SHEETS_INTEGRATION_UPDATED',
+        'SHEETS_INTEGRATION',
+        integrationId,
+        {
+          enabled: data.enabled,
+          exportAnswerKeys: data.exportAnswerKeys,
+          exportExplanations: data.exportExplanations,
+          exportAttachmentUrls: data.exportAttachmentUrls,
+        },
       );
-      await audit(client, request.auth!, 'SHEETS_INTEGRATION_UPDATED', 'SHEETS_INTEGRATION', integrationId, { enabled: data.enabled, exportAnswerKeys: data.exportAnswerKeys, exportExplanations: data.exportExplanations, exportAttachmentUrls: data.exportAttachmentUrls });
       return { id: integrationId, ...data };
     });
     response.json({ data: result });
-  } catch (error) { sendAdminFailure(response, error, 'Sheet configuration could not be saved.'); }
+  } catch (error) {
+    sendAdminFailure(
+      response,
+      error,
+      'Sheet configuration could not be saved.',
+    );
+  }
 });
 
 router.post('/integrations/sheets/test', async (request, response) => {
-  if (!process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON) return sendError(response, 409, 'SHEETS_CREDENTIAL_MISSING', 'Configure the Google Sheets service account on the API server first.');
+  if (!process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON)
+    return sendError(
+      response,
+      409,
+      'SHEETS_CREDENTIAL_MISSING',
+      'Configure the Google Sheets service account on the API server first.',
+    );
   try {
-    const result = await query<{ id: string; spreadsheet_id: string; round0_tab: string; round1_tab: string }>(
+    const result = await query<{
+      id: string;
+      spreadsheet_id: string;
+      round0_tab: string;
+      round1_tab: string;
+    }>(
       `SELECT id, spreadsheet_id, round0_tab, round1_tab FROM sheet_integrations ORDER BY updated_at DESC LIMIT 1`,
     );
     const integration = result.rows[0];
-    if (!integration) return sendError(response, 409, 'SHEETS_INTEGRATION_MISSING', 'Save the spreadsheet and tab settings before testing the connection.');
-    await testSheetsConnection(integration.spreadsheet_id, [integration.round0_tab, integration.round1_tab]);
-    await inTransaction(async (client) => audit(client, request.auth!, 'SHEETS_CONNECTION_TESTED', 'SHEETS_INTEGRATION', integration.id, { success: true }));
-    response.json({ data: { connected: true, round0Tab: integration.round0_tab, round1Tab: integration.round1_tab } });
+    if (!integration)
+      return sendError(
+        response,
+        409,
+        'SHEETS_INTEGRATION_MISSING',
+        'Save the spreadsheet and tab settings before testing the connection.',
+      );
+    await testSheetsConnection(integration.spreadsheet_id, [
+      integration.round0_tab,
+      integration.round1_tab,
+    ]);
+    await inTransaction(async (client) =>
+      audit(
+        client,
+        request.auth!,
+        'SHEETS_CONNECTION_TESTED',
+        'SHEETS_INTEGRATION',
+        integration.id,
+        { success: true },
+      ),
+    );
+    response.json({
+      data: {
+        connected: true,
+        round0Tab: integration.round0_tab,
+        round1Tab: integration.round1_tab,
+      },
+    });
   } catch {
-    response.status(502).json({ error: { code: 'SHEETS_CONNECTION_FAILED', message: 'The service account could not read the spreadsheet or one of its configured tabs. Check the spreadsheet ID, tab names, and sharing permissions.' } });
+    response.status(502).json({
+      error: {
+        code: 'SHEETS_CONNECTION_FAILED',
+        message:
+          'The service account could not read the spreadsheet or one of its configured tabs. Check the spreadsheet ID, tab names, and sharing permissions.',
+      },
+    });
   }
 });
 
 router.get('/integrations/sheets/jobs', async (_request, response) => {
   try {
-    const result = await query(`SELECT j.id, j.question_id, j.revision_id, j.status, j.attempts, j.last_error, j.next_attempt_at, j.synced_at FROM sheet_sync_jobs j ORDER BY j.created_at DESC LIMIT 500`);
+    const result = await query(
+      `SELECT j.id, j.question_id, j.revision_id, j.status, j.attempts, j.last_error, j.next_attempt_at, j.synced_at FROM sheet_sync_jobs j ORDER BY j.created_at DESC LIMIT 500`,
+    );
     response.json({ data: result.rows });
-  } catch { response.status(503).json({ error: { code: 'SHEETS_JOBS_UNAVAILABLE', message: 'Sheet synchronization jobs could not be loaded.' } }); }
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'SHEETS_JOBS_UNAVAILABLE',
+        message: 'Sheet synchronization jobs could not be loaded.',
+      },
+    });
+  }
 });
 
 router.post('/integrations/sheets/resync', async (request, response) => {
-  if (!process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON) return sendError(response, 409, 'SHEETS_CREDENTIAL_MISSING', 'Configure the Google Sheets service account on the API server first.');
+  if (!process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON)
+    return sendError(
+      response,
+      409,
+      'SHEETS_CREDENTIAL_MISSING',
+      'Configure the Google Sheets service account on the API server first.',
+    );
   try {
     const result = await inTransaction(async (client) => {
       const integration = await client.query<{ id: string }>(
         `SELECT id FROM sheet_integrations WHERE enabled = true ORDER BY updated_at DESC LIMIT 1 FOR UPDATE`,
       );
-      if (!integration.rows[0]) throw new AdminFailure(409, 'SHEETS_INTEGRATION_NOT_ENABLED', 'Enable and save a Google Sheets integration before re-syncing.');
+      if (!integration.rows[0])
+        throw new AdminFailure(
+          409,
+          'SHEETS_INTEGRATION_NOT_ENABLED',
+          'Enable and save a Google Sheets integration before re-syncing.',
+        );
       const queued = await client.query(
         `INSERT INTO sheet_sync_jobs (integration_id, question_id, revision_id)
          SELECT $1, q.id, q.published_revision_id FROM questions q
@@ -504,51 +1288,172 @@ router.post('/integrations/sheets/resync', async (request, response) => {
         [integration.rows[0].id],
       );
       const count = queued.rowCount ?? 0;
-      await audit(client, request.auth!, 'SHEETS_RESYNC_REQUESTED', 'SHEETS_INTEGRATION', integration.rows[0].id, { queued: count });
+      await audit(
+        client,
+        request.auth!,
+        'SHEETS_RESYNC_REQUESTED',
+        'SHEETS_INTEGRATION',
+        integration.rows[0].id,
+        { queued: count },
+      );
       return { queued: count };
     });
     response.json({ data: result });
-  } catch (error) { sendAdminFailure(response, error, 'Approved questions could not be queued for re-sync.'); }
+  } catch (error) {
+    sendAdminFailure(
+      response,
+      error,
+      'Approved questions could not be queued for re-sync.',
+    );
+  }
 });
 
-router.post('/integrations/sheets/jobs/:id/retry', async (request, response) => {
-  if (!z.uuid().safeParse(request.params.id).success) return sendError(response, 404, 'SHEET_JOB_NOT_FOUND', 'Sync job not found.');
-  try {
-    const result = await inTransaction(async (client) => {
-      const job = await client.query<{ id: string; question_id: string; revision_id: string; status: string }>(`SELECT id, question_id, revision_id, status FROM sheet_sync_jobs WHERE id = $1 FOR UPDATE`, [request.params.id]);
-      if (!job.rows[0]) throw new AdminFailure(404, 'SHEET_JOB_NOT_FOUND', 'Sync job not found.');
-      if (job.rows[0].status !== 'FAILED') throw new AdminFailure(409, 'SHEET_JOB_NOT_FAILED', 'Only failed Sheet sync jobs can be retried.');
-      await client.query(`UPDATE sheet_sync_jobs SET status = 'PENDING', attempts = 0, next_attempt_at = now(), last_error = NULL WHERE id = $1`, [request.params.id]);
-      await client.query(`UPDATE outbox_events SET available_at = now(), last_error = NULL WHERE deduplication_key = $1 AND processed_at IS NULL`, [`sheet-sync:${job.rows[0].question_id}:${job.rows[0].revision_id}`]);
-      await audit(client, request.auth!, 'SHEETS_JOB_RETRY_REQUESTED', 'SHEETS_SYNC_JOB', request.params.id!, {});
-      return { id: request.params.id, status: 'PENDING' };
-    });
-    response.json({ data: result });
-  } catch (error) { sendAdminFailure(response, error, 'The Sheet sync job could not be retried.'); }
-});
+router.post(
+  '/integrations/sheets/jobs/:id/retry',
+  async (request, response) => {
+    if (!z.uuid().safeParse(request.params.id).success)
+      return sendError(
+        response,
+        404,
+        'SHEET_JOB_NOT_FOUND',
+        'Sync job not found.',
+      );
+    try {
+      const result = await inTransaction(async (client) => {
+        const job = await client.query<{
+          id: string;
+          question_id: string;
+          revision_id: string;
+          status: string;
+        }>(
+          `SELECT id, question_id, revision_id, status FROM sheet_sync_jobs WHERE id = $1 FOR UPDATE`,
+          [request.params.id],
+        );
+        if (!job.rows[0])
+          throw new AdminFailure(
+            404,
+            'SHEET_JOB_NOT_FOUND',
+            'Sync job not found.',
+          );
+        if (job.rows[0].status !== 'FAILED')
+          throw new AdminFailure(
+            409,
+            'SHEET_JOB_NOT_FAILED',
+            'Only failed Sheet sync jobs can be retried.',
+          );
+        await client.query(
+          `UPDATE sheet_sync_jobs SET status = 'PENDING', attempts = 0, next_attempt_at = now(), last_error = NULL WHERE id = $1`,
+          [request.params.id],
+        );
+        await client.query(
+          `UPDATE outbox_events SET available_at = now(), last_error = NULL WHERE deduplication_key = $1 AND processed_at IS NULL`,
+          [`sheet-sync:${job.rows[0].question_id}:${job.rows[0].revision_id}`],
+        );
+        await audit(
+          client,
+          request.auth!,
+          'SHEETS_JOB_RETRY_REQUESTED',
+          'SHEETS_SYNC_JOB',
+          request.params.id!,
+          {},
+        );
+        return { id: request.params.id, status: 'PENDING' };
+      });
+      response.json({ data: result });
+    } catch (error) {
+      sendAdminFailure(
+        response,
+        error,
+        'The Sheet sync job could not be retried.',
+      );
+    }
+  },
+);
 
 router.get('/audit', async (request, response) => {
-  const limit = Math.min(Math.max(Number(request.query.limit ?? 100) || 100, 1), 500);
+  const limit = Math.min(
+    Math.max(Number(request.query.limit ?? 100) || 100, 1),
+    500,
+  );
   try {
     const result = await query(
       `SELECT e.id, e.actor_id, u.email AS actor_email, e.action, e.entity_type, e.entity_id, e.summary, e.created_at
-       FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id ORDER BY e.created_at DESC LIMIT $1`, [limit]);
+       FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id ORDER BY e.created_at DESC LIMIT $1`,
+      [limit],
+    );
     response.json({ data: result.rows });
-  } catch { response.status(503).json({ error: { code: 'AUDIT_UNAVAILABLE', message: 'Audit events could not be loaded.' } }); }
+  } catch {
+    response.status(503).json({
+      error: {
+        code: 'AUDIT_UNAVAILABLE',
+        message: 'Audit events could not be loaded.',
+      },
+    });
+  }
 });
 
 export default router;
 
-async function audit(client: import('pg').PoolClient, actor: AuthContext, action: string, type: string, id: string | null, summary: Record<string, unknown>): Promise<void> {
-  await client.query(`INSERT INTO audit_events (actor_id, action, entity_type, entity_id, summary) VALUES ($1, $2, $3, $4, $5::jsonb)`, [actor.userId, action, type, id, JSON.stringify(summary)]);
+async function audit(
+  client: import('pg').PoolClient,
+  actor: AuthContext,
+  action: string,
+  type: string,
+  id: string | null,
+  summary: Record<string, unknown>,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO audit_events (actor_id, action, entity_type, entity_id, summary) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+    [actor.userId, action, type, id, JSON.stringify(summary)],
+  );
 }
 function validationError(response: Response, error: z.ZodError): void {
-  response.status(422).json({ error: { code: 'VALIDATION_FAILED', message: 'Correct the highlighted fields.', fields: error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message })) } });
+  response.status(422).json({
+    error: {
+      code: 'VALIDATION_FAILED',
+      message: 'Correct the highlighted fields.',
+      fields: error.issues.map((issue) => ({
+        path: issue.path.join('.'),
+        message: issue.message,
+      })),
+    },
+  });
 }
-function sendError(response: Response, status: number, code: string, message: string): void { response.status(status).json({ error: { code, message } }); }
-function sendAdminFailure(response: Response, error: unknown, message: string): void {
-  if (error instanceof AdminFailure) return sendError(response, error.status, error.code, error.message);
-  if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') return sendError(response, 409, 'ADMIN_CONFIGURATION_CONFLICT', 'A conflicting role or policy already exists.');
+function sendError(
+  response: Response,
+  status: number,
+  code: string,
+  message: string,
+): void {
+  response.status(status).json({ error: { code, message } });
+}
+function sendAdminFailure(
+  response: Response,
+  error: unknown,
+  message: string,
+): void {
+  if (error instanceof AdminFailure)
+    return sendError(response, error.status, error.code, error.message);
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === '23505'
+  )
+    return sendError(
+      response,
+      409,
+      'ADMIN_CONFIGURATION_CONFLICT',
+      'A conflicting role or policy already exists.',
+    );
   sendError(response, 503, 'ADMIN_STORAGE_UNAVAILABLE', message);
 }
-class AdminFailure extends Error { constructor(readonly status: number, readonly code: string, message: string) { super(message); } }
+class AdminFailure extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}

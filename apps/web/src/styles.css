@@ -5082,10 +5082,16 @@ table td {
   }
 
   .back-link {
+    flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+
+  .topbar-right {
+    flex: 0 0 auto;
+    margin-left: auto;
   }
 
   .mobile-nav-open .mobile-nav-backdrop {

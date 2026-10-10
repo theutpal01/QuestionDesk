@@ -964,6 +964,29 @@ export function AdminPage() {
     }
   }
 
+  async function syncRecruitmentWorkbook() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await request<{ syncedSheets: number; questions: number }>(
+        '/integrations/recruitment/sync',
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setNotice(
+        `Synced ${result.questions} approved MCQs across ${result.syncedSheets} Recruitment workbook tabs.`,
+      );
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : 'The Recruitment workbook could not be synced.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function downloadRecruitmentWorkbook() {
     setBusy(true);
     setError('');
@@ -2808,7 +2831,13 @@ export function AdminPage() {
               <button className="secondary-action" type="button" disabled={busy} onClick={() => void downloadRecruitmentWorkbook()}>
                 Download MCQ workbook
               </button>
+              <button className="secondary-action" type="button" disabled={busy || !sheetConfigured || !sheetForm.spreadsheetId} onClick={() => void syncRecruitmentWorkbook()}>
+                Sync workbook to Google Sheets
+              </button>
             </div>
+            <p className="field-hint">
+              Sync updates the Domains, Subdomains, Tests, Questions, and Options tabs. It preserves target IDs and test setup values already entered in the sheet. Answer keys, explanations, and image URLs follow the export switches below.
+            </p>
             <h2>Google Sheets publishing</h2>
             <p className="section-intro">
               Only the current fully approved revision is exported. Keep Round 0

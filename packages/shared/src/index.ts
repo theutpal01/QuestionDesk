@@ -9,7 +9,11 @@ export {
   approvedBankXlsx,
   type ApprovedBankExportRow,
 } from './bank-export.js';
-export { recruitmentMcqXlsx, type RecruitmentMcqExport } from './recruitment-export.js';
+export {
+  recruitmentMcqSheets,
+  recruitmentMcqXlsx,
+  type RecruitmentMcqExport,
+} from './recruitment-export.js';
 
 export const technicalSubdomains = [
   { slug: 'python', name: 'Python' },

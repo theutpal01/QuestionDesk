@@ -1,5 +1,6 @@
 import { createSign } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { recruitmentMcqSheets, type RecruitmentMcqExport } from '@gdg/shared';
 
 type JsonObject = Record<string, unknown>;
 type ServiceAccount = {
@@ -70,6 +71,76 @@ export async function testSheetsConnection(
     throw new Error(
       `Google spreadsheet is missing configured tab(s): ${missing.join(', ')}`,
     );
+}
+
+export async function syncRecruitmentWorkbook(
+  spreadsheetId: string,
+  data: RecruitmentMcqExport,
+): Promise<{ syncedSheets: number; questions: number }> {
+  const sourceSheets = recruitmentMcqSheets(data);
+  const metadata = await sheetsRequest<{
+    sheets?: Array<{ properties?: { title?: string; sheetId?: number; gridProperties?: { rowCount?: number } } }>;
+  }>(spreadsheetId, '?fields=sheets.properties(title,sheetId,gridProperties(rowCount))', 'GET');
+  const existing = new Map(
+    (metadata.sheets ?? []).map((sheet) => [sheet.properties?.title ?? '', sheet.properties]),
+  );
+  const missing = sourceSheets.filter((sheet) => !existing.has(sheet.name));
+  if (missing.length) {
+    await sheetsRequest(spreadsheetId, ':batchUpdate', 'POST', {
+      requests: missing.map((sheet) => ({ addSheet: { properties: { title: sheet.name } } })),
+    });
+  }
+
+  const tabs = ['Domains', 'Subdomains', 'Tests', 'Questions', 'Options'];
+  const oldValues = await Promise.all(tabs.map(async (tab) => {
+    const result = await sheetsRequest<{ values?: Array<Array<string | number | boolean>> }>(
+      spreadsheetId,
+      `/values/${encodeURIComponent(`${quoteTab(tab)}!A:Z`)}`,
+      'GET',
+    );
+    return result.values ?? [];
+  }));
+  const oldByTab = new Map(tabs.map((tab, index) => [tab, oldValues[index] ?? []]));
+  const rowsByTab = new Map(sourceSheets.map((sheet) => [sheet.name, sheet.rows]));
+  preserveMappedValues(rowsByTab.get('Domains')!, oldByTab.get('Domains')!, 0, [1]);
+  preserveMappedValues(rowsByTab.get('Subdomains')!, oldByTab.get('Subdomains')!, 0, [1]);
+  preserveMappedValues(rowsByTab.get('Tests')!, oldByTab.get('Tests')!, 0, [1, 9, 10, 11, 12, 13]);
+  preserveMappedValues(rowsByTab.get('Questions')!, oldByTab.get('Questions')!, 0, [2]);
+
+  const writes = sourceSheets.map((sheet) => ({
+    range: `${quoteTab(sheet.name)}!A1`,
+    values: rowsByTab.get(sheet.name)!,
+  }));
+  await sheetsRequest(spreadsheetId, '/values:batchUpdate', 'POST', {
+    valueInputOption: 'RAW',
+    data: writes,
+  });
+
+  const clears = sourceSheets.flatMap((sheet) => {
+    const oldRowCount = oldByTab.get(sheet.name)?.length ?? 0;
+    const firstExtraRow = sheet.rows.length + 1;
+    return oldRowCount >= firstExtraRow
+      ? [`${quoteTab(sheet.name)}!A${firstExtraRow}:Z${oldRowCount}`]
+      : [];
+  });
+  if (clears.length)
+    await sheetsRequest(spreadsheetId, '/values:batchClear', 'POST', { ranges: clears });
+  return { syncedSheets: sourceSheets.length, questions: data.questions.length };
+}
+
+function preserveMappedValues(
+  freshRows: Array<Array<string | number | boolean>>,
+  oldRows: Array<Array<string | number | boolean>>,
+  keyColumn: number,
+  preservedColumns: number[],
+): void {
+  const oldByKey = new Map(oldRows.slice(1).map((row) => [String(row[keyColumn] ?? ''), row]));
+  for (const row of freshRows.slice(1)) {
+    const old = oldByKey.get(String(row[keyColumn] ?? ''));
+    if (!old) continue;
+    for (const column of preservedColumns)
+      if (old[column] !== undefined && old[column] !== '') row[column] = old[column]!;
+  }
 }
 
 export function startSheetsSyncWorker(

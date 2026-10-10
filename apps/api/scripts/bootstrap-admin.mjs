@@ -16,11 +16,6 @@ if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
   );
 
 const connectionUrl = new URL(process.env.DATABASE_URL);
-if (
-  !connectionUrl.searchParams.has('sslmode') &&
-  !['localhost', '127.0.0.1', '::1'].includes(connectionUrl.hostname)
-)
-  connectionUrl.searchParams.set('sslmode', 'require');
 
 const pool = new pg.Pool({
   connectionString: connectionUrl.toString(),

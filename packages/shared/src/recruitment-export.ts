@@ -76,7 +76,21 @@ const questionColumns = [
 
 /** Creates a privileged, multi-sheet transfer workbook. Test settings absent from this portal stay blank. */
 export function recruitmentMcqXlsx(data: RecruitmentMcqExport): Uint8Array {
-  const sheets: Array<{ name: string; rows: Array<Array<string | number | boolean>> }> = [
+  const sheets = recruitmentMcqSheets(data);
+  const files: Record<string, Uint8Array> = {
+    '[Content_Types].xml': strToU8(contentTypes(sheets.length)),
+    '_rels/.rels': strToU8(rootRelationships),
+    'xl/workbook.xml': strToU8(workbookXml(sheets)),
+    'xl/_rels/workbook.xml.rels': strToU8(workbookRelationships(sheets.length)),
+  };
+  sheets.forEach((sheet, index) => {
+    files[`xl/worksheets/sheet${index + 1}.xml`] = strToU8(worksheetXml(sheet.rows));
+  });
+  return zipSync(files, { level: 6 });
+}
+
+export function recruitmentMcqSheets(data: RecruitmentMcqExport): Array<{ name: string; rows: Array<Array<string | number | boolean>> }> {
+  return [
     {
       name: 'Domains',
       rows: [
@@ -107,16 +121,6 @@ export function recruitmentMcqXlsx(data: RecruitmentMcqExport): Uint8Array {
       ],
     },
   ];
-  const files: Record<string, Uint8Array> = {
-    '[Content_Types].xml': strToU8(contentTypes(sheets.length)),
-    '_rels/.rels': strToU8(rootRelationships),
-    'xl/workbook.xml': strToU8(workbookXml(sheets)),
-    'xl/_rels/workbook.xml.rels': strToU8(workbookRelationships(sheets.length)),
-  };
-  sheets.forEach((sheet, index) => {
-    files[`xl/worksheets/sheet${index + 1}.xml`] = strToU8(worksheetXml(sheet.rows));
-  });
-  return zipSync(files, { level: 6 });
 }
 
 function worksheetXml(rows: Array<Array<string | number | boolean>>): string {

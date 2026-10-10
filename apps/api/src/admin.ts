@@ -1,8 +1,12 @@
 import { Router, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import { inTransaction, query } from './db.js';
+import { databasePool, inTransaction, query } from './db.js';
 import { allowedEmailDomains, requireAuth, type AuthContext } from './auth.js';
-import { testSheetsConnection } from './sheets-worker.js';
+import {
+  syncRecruitmentWorkbook,
+  testSheetsConnection,
+} from './sheets-worker.js';
+import { loadRecruitmentMcqExport } from './recruitment-export-data.js';
 import { recruitmentMcqXlsx, type RecruitmentMcqExport } from '@gdg/shared';
 
 const router = Router();
@@ -1357,6 +1361,68 @@ router.post('/integrations/sheets/test', async (request, response) => {
           'The service account could not read the spreadsheet or one of its configured tabs. Check the spreadsheet ID, tab names, and sharing permissions.',
       },
     });
+  }
+});
+
+router.post('/integrations/recruitment/sync', async (request, response) => {
+  if (!process.env.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON)
+    return sendError(
+      response,
+      409,
+      'SHEETS_CREDENTIAL_MISSING',
+      'Configure the Google Sheets service account on the API server first.',
+    );
+  try {
+    if (!databasePool) throw new Error('Database is not configured');
+    const configured = await query<{
+      id: string;
+      spreadsheet_id: string;
+      export_answer_keys: boolean | null;
+      export_explanations: boolean | null;
+      export_attachment_urls: boolean | null;
+    }>(
+      `SELECT id, spreadsheet_id, export_answer_keys, export_explanations, export_attachment_urls
+       FROM sheet_integrations ORDER BY updated_at DESC LIMIT 1`,
+    );
+    const integration = configured.rows[0];
+    if (!integration)
+      return sendError(
+        response,
+        409,
+        'SHEETS_INTEGRATION_MISSING',
+        'Save a Google Sheets spreadsheet ID before syncing the Recruitment workbook.',
+      );
+    const source = await loadRecruitmentMcqExport(databasePool);
+    const synced = await syncRecruitmentWorkbook(integration.spreadsheet_id, {
+      ...source,
+      questions: source.questions.map((question) => ({
+        ...question,
+        explanation: integration.export_explanations ? question.explanation : '',
+        imageUrl: integration.export_attachment_urls ? question.imageUrl : '',
+      })),
+      options: source.options.map((option) => ({
+        ...option,
+        isCorrect: integration.export_answer_keys === true && option.isCorrect,
+        imageUrl: integration.export_attachment_urls ? option.imageUrl : '',
+      })),
+    });
+    await inTransaction(async (client) =>
+      audit(
+        client,
+        request.auth!,
+        'RECRUITMENT_WORKBOOK_SYNCED',
+        'SHEETS_INTEGRATION',
+        integration.id,
+        synced,
+      ),
+    );
+    response.json({ data: synced });
+  } catch (error) {
+    sendAdminFailure(
+      response,
+      error,
+      'The Recruitment workbook could not be synced to Google Sheets.',
+    );
   }
 });
 

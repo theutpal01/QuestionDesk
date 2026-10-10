@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { inTransaction, query } from './db.js';
 import { allowedEmailDomains, requireAuth, type AuthContext } from './auth.js';
 import { testSheetsConnection } from './sheets-worker.js';
+import { recruitmentMcqXlsx, type RecruitmentMcqExport } from '@gdg/shared';
 
 const router = Router();
 router.use(requireAuth);
@@ -24,6 +25,123 @@ const adminOnly: RequestHandler = (request, response, next) => {
   next();
 };
 router.use(adminOnly);
+
+router.get('/recruitment/export.xlsx', async (_request, response) => {
+  try {
+    const [taxonomy, questions, options] = await Promise.all([
+      query<{ id: string; name: string; category: string }>(
+        `SELECT id, name, category FROM domains WHERE enabled ORDER BY name`,
+      ),
+      query<{
+        id: string;
+        revision_id: string;
+        round: string;
+        domain_id: string;
+        domain_name: string;
+        domain_category: string;
+        subdomain_id: string | null;
+        subdomain_name: string | null;
+        title: string;
+        prompt_markdown: string;
+        duration_seconds: number;
+        difficulty: string;
+        candidate_payload: Record<string, unknown>;
+        private_payload: Record<string, unknown>;
+        image_url: string | null;
+      }>(
+        `SELECT q.id, r.id AS revision_id, rd.code::text AS round, d.id AS domain_id,
+           d.name AS domain_name, d.category AS domain_category, sd.id AS subdomain_id,
+           sd.name AS subdomain_name, r.title, r.prompt_markdown, r.duration_seconds,
+           r.difficulty::text AS difficulty, r.candidate_payload, r.private_payload,
+           image.public_url AS image_url
+         FROM questions q
+         JOIN rounds rd ON rd.id = q.round_id
+         JOIN domains d ON d.id = q.domain_id
+         LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
+         JOIN question_revisions r ON r.id = q.published_revision_id
+         LEFT JOIN attachments image ON image.revision_id = r.id AND image.location = 'QUESTION'
+         WHERE q.status = 'APPROVED' AND q.deleted_at IS NULL
+           AND q.published_revision_id = q.current_revision_id
+           AND r.candidate_payload->>'type' = 'mcq'
+         ORDER BY rd.code, d.name, sd.name NULLS FIRST, r.created_at, q.id`,
+      ),
+      query<{
+        id: string;
+        revision_id: string;
+        question_id: string;
+        ordinal: number;
+        value: string;
+        is_correct: boolean;
+        image_url: string | null;
+      }>(
+        `SELECT o.id, o.revision_id, r.question_id, o.ordinal,
+           o.text_markdown AS value, o.is_correct, image.public_url AS image_url
+         FROM question_options o JOIN question_revisions r ON r.id = o.revision_id
+         JOIN questions q ON q.published_revision_id = r.id
+         LEFT JOIN attachments image ON image.revision_id = r.id AND image.option_id = o.id AND image.location = 'OPTION'
+         WHERE q.status = 'APPROVED' AND q.deleted_at IS NULL
+           AND q.published_revision_id = q.current_revision_id
+           AND r.candidate_payload->>'type' = 'mcq'
+         ORDER BY r.question_id, o.ordinal`,
+      ),
+    ]);
+    const groups = new Map<string, RecruitmentMcqExport['tests'][number]>();
+    const exportedQuestions: RecruitmentMcqExport['questions'] = questions.rows.map((row) => {
+      const testKey = `${row.round}:${row.domain_id}:${row.subdomain_id ?? 'general'}`;
+      const group = groups.get(testKey) ?? {
+        sourceKey: testKey,
+        name: `${row.round} ${row.domain_name}${row.subdomain_name ? ` - ${row.subdomain_name}` : ''}`,
+        round: row.round,
+        domainId: row.domain_id,
+        domainName: row.domain_name,
+        subdomainId: row.subdomain_id ?? '',
+        subdomainName: row.subdomain_name ?? '',
+        questionCount: 0,
+      };
+      group.questionCount += 1;
+      groups.set(testKey, group);
+      const candidate = row.candidate_payload;
+      const privatePayload = row.private_payload;
+      return {
+        id: row.id,
+        revisionId: row.revision_id,
+        testKey,
+        title: row.title,
+        prompt: row.prompt_markdown,
+        durationSeconds: row.duration_seconds,
+        difficulty: row.difficulty,
+        answerMode: typeof privatePayload.answerMode === 'string' ? privatePayload.answerMode : 'single',
+        explanation: typeof privatePayload.explanation === 'string' ? privatePayload.explanation : '',
+        imageUrl: row.image_url ?? (typeof (candidate.image as Record<string, unknown> | undefined)?.url === 'string' ? (candidate.image as Record<string, unknown>).url as string : ''),
+      };
+    });
+    const data: RecruitmentMcqExport = {
+      domains: taxonomy.rows,
+      subdomains: (await query<{ id: string; name: string; domain_id: string; domain_name: string }>(
+        `SELECT sd.id, sd.name, sd.domain_id, d.name AS domain_name
+         FROM subdomains sd JOIN domains d ON d.id = sd.domain_id
+         WHERE sd.enabled AND d.enabled ORDER BY d.name, sd.name`,
+      )).rows.map((row) => ({ id: row.id, name: row.name, domainId: row.domain_id, domainName: row.domain_name })),
+      tests: [...groups.values()],
+      questions: exportedQuestions,
+      options: options.rows.map((option) => ({
+        questionId: option.question_id,
+        optionId: option.id,
+        ordinal: option.ordinal,
+        value: option.value,
+        isCorrect: option.is_correct,
+        imageUrl: option.image_url ?? '',
+      })),
+    };
+    const workbook = recruitmentMcqXlsx(data);
+    response.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    response.setHeader('Content-Disposition', 'attachment; filename="recruitment-portal-mcq-import.xlsx"');
+    response.send(Buffer.from(workbook));
+  } catch (error) {
+    console.error('Recruitment MCQ workbook export failed', error);
+    response.status(503).json({ error: { code: 'RECRUITMENT_EXPORT_UNAVAILABLE', message: 'The Recruitment Portal workbook could not be generated.' } });
+  }
+});
 
 router.get('/dashboard', async (_request, response) => {
   try {

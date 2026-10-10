@@ -58,14 +58,17 @@ app.get('/api/v1/ready', async (_request, response) => {
       answer_modes_applied: boolean;
       domain_roles_applied: boolean;
       round_zero_domain_scope_applied: boolean;
+      draft_scope_edits_applied: boolean;
     }>(`SELECT
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '009_mcq_answer_modes') AS answer_modes_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '010_domain_roles_and_catalog') AS domain_roles_applied,
-      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '011_round_zero_domain_scope') AS round_zero_domain_scope_applied`);
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '011_round_zero_domain_scope') AS round_zero_domain_scope_applied,
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '013_draft_scope_edits') AS draft_scope_edits_applied`);
     if (
       !requiredMigrations.rows[0]?.answer_modes_applied ||
       !requiredMigrations.rows[0]?.domain_roles_applied ||
-      !requiredMigrations.rows[0]?.round_zero_domain_scope_applied
+      !requiredMigrations.rows[0]?.round_zero_domain_scope_applied ||
+      !requiredMigrations.rows[0]?.draft_scope_edits_applied
     ) {
       response.status(503).json({
         data: { process: 'up', database: 'up', schema: 'migrations_pending' },

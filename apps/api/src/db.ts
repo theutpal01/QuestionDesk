@@ -12,16 +12,29 @@ if (existsSync(localEnvPath) && typeof process.loadEnvFile === 'function')
   process.loadEnvFile(localEnvPath);
 
 const connectionString = process.env.DATABASE_URL;
+const poolConnectionString = connectionString
+  ? withRemoteSsl(connectionString)
+  : undefined;
 
 export const databasePool = connectionString
   ? new Pool({
-      connectionString,
+      connectionString: poolConnectionString,
       max: 10,
       connectionTimeoutMillis: 5_000,
       idleTimeoutMillis: 30_000,
       application_name: 'gdg-question-platform-api',
     })
   : null;
+
+function withRemoteSsl(connectionString: string): string {
+  const url = new URL(connectionString);
+  if (
+    !url.searchParams.has('sslmode') &&
+    !['localhost', '127.0.0.1', '::1'].includes(url.hostname)
+  )
+    url.searchParams.set('sslmode', 'require');
+  return url.toString();
+}
 
 export function isDatabaseConfigured(): boolean {
   return databasePool !== null;

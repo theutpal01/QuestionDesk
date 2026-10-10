@@ -963,6 +963,32 @@ export function AdminPage() {
       setBusy(false);
     }
   }
+
+  async function downloadRecruitmentWorkbook() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch('/api/v1/admin/recruitment/export.xlsx', {
+        credentials: 'include',
+      });
+      if (!response.ok) {
+        const payload = (await response.json()) as { error?: { message?: string } };
+        throw new Error(payload.error?.message ?? 'The workbook could not be downloaded.');
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'recruitment-portal-mcq-import.xlsx';
+      link.click();
+      URL.revokeObjectURL(url);
+      setNotice('Recruitment Portal MCQ workbook downloaded.');
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : 'The workbook could not be downloaded.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function routeIssue(issue: (typeof routing)[number]) {
     const reason = routingReasons[issue.id]?.trim() ?? '';
     if (reason.length < 10 || !session) return;
@@ -2774,6 +2800,15 @@ export function AdminPage() {
 
         {tab === 'sheets' && (
           <section className="admin-section">
+            <h2>Recruitment Portal Excel export</h2>
+            <p className="section-intro">
+              Download fully approved MCQs in the Recruitment Portal import layout. The workbook includes Domains, Subdomains, Tests, Questions, and Options. Required test schedules, guidelines, marks, and requirement flags are blank because Question Portal does not store those values.
+            </p>
+            <div className="decision-actions">
+              <button className="secondary-action" type="button" disabled={busy} onClick={() => void downloadRecruitmentWorkbook()}>
+                Download MCQ workbook
+              </button>
+            </div>
             <h2>Google Sheets publishing</h2>
             <p className="section-intro">
               Only the current fully approved revision is exported. Keep Round 0

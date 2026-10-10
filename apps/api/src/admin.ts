@@ -629,18 +629,6 @@ router.put('/rounds/:code', async (request, response) => {
     });
   const parsed = roundSettingsSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
-  if (
-    code === 'R0' &&
-    (parsed.data.allowedTypes.length !== 1 ||
-      parsed.data.allowedTypes[0] !== 'MCQ')
-  ) {
-    return response.status(422).json({
-      error: {
-        code: 'INVALID_ROUND_TYPES',
-        message: 'Round 0 must remain limited to MCQ questions.',
-      },
-    });
-  }
   if (code === 'R0' && parsed.data.eligibleSubdomainIds.length) {
     return response.status(422).json({
       error: {

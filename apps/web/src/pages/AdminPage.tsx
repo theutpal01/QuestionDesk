@@ -1898,7 +1898,7 @@ export function AdminPage() {
             </p>
             <h3>Submission schedule and question rules</h3>
             <p className="field-hint">
-              Round 0 has a separate general MCQ pool for each main domain and
+              Round 0 has a separate general question pool for each main domain and
               does not use subdomains. Each Round 1 question needs a main domain
               and an eligible subdomain within it. Set the submission window and
               question time limits for each round.
@@ -2113,7 +2113,6 @@ export function AdminPage() {
                         <input
                           type="checkbox"
                           checked={setting.allowed_types.includes(type)}
-                          disabled={setting.code === 'R0'}
                           onChange={(event) =>
                             updateRoundSetting(setting.code, {
                               allowed_types: event.target.checked

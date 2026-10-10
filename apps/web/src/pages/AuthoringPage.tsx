@@ -347,6 +347,9 @@ export function AuthoringPage() {
   const [allowedMcqModes, setAllowedMcqModes] = useState<
     Record<'r0' | 'r1', Array<'single' | 'multiple'>>
   >({ r0: ['single', 'multiple'], r1: ['single', 'multiple'] });
+  const [allowedQuestionTypes, setAllowedQuestionTypes] = useState<
+    Record<'r0' | 'r1', string[]>
+  >({ r0: ['MCQ'], r1: ['MCQ', 'WRITTEN'] });
   const [explanation, setExplanation] = useState('');
   const [source, setSource] = useState('');
   const [tags, setTags] = useState('');
@@ -458,9 +461,19 @@ export function AuthoringPage() {
             const settings = (await settingsResponse.json()) as {
               data: Array<{
                 code: string;
+                allowed_types: string[];
                 mcq_answer_modes: Array<'single' | 'multiple'>;
               }>;
             };
+            setAllowedQuestionTypes((current) => ({
+              ...current,
+              ...Object.fromEntries(
+                settings.data.map((item) => [
+                  item.code.toLowerCase(),
+                  item.allowed_types,
+                ]),
+              ),
+            }));
             setAllowedMcqModes((current) => ({
               ...current,
               ...Object.fromEntries(
@@ -1721,7 +1734,12 @@ export function AuthoringPage() {
                       onChange={(event) => {
                         const next = event.target.value as 'r0' | 'r1';
                         setRound(next);
-                        if (next === 'r0') setType('mcq');
+                        if (
+                          !allowedQuestionTypes[next].includes(
+                            type.toUpperCase(),
+                          )
+                        )
+                          setType('mcq');
                       }}
                     >
                       <option value="r0">
@@ -1739,8 +1757,10 @@ export function AuthoringPage() {
                         setType(event.target.value as typeof type)
                       }
                     >
-                      <option value="mcq">Multiple choice</option>
-                      {round === 'r1' && (
+                      {allowedQuestionTypes[round].includes('MCQ') && (
+                        <option value="mcq">Multiple choice</option>
+                      )}
+                      {allowedQuestionTypes[round].includes('WRITTEN') && (
                         <option value="written">Written response</option>
                       )}
                       {type === 'coding' && (

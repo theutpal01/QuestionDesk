@@ -115,8 +115,12 @@ router.get('/taxonomy', async (request, response) => {
 
 router.get('/settings', async (_request, response) => {
   try {
-    const result = await query<{ code: string; mcq_answer_modes: string[] }>(
-      `SELECT code, mcq_answer_modes FROM rounds WHERE enabled ORDER BY code`,
+    const result = await query<{
+      code: string;
+      allowed_types: string[];
+      mcq_answer_modes: string[];
+    }>(
+      `SELECT code, allowed_types, mcq_answer_modes FROM rounds WHERE enabled ORDER BY code`,
     );
     response.json({ data: result.rows });
   } catch {
@@ -247,7 +251,9 @@ router.get('/', async (request, response) => {
        JOIN users author ON author.id = q.author_id
        JOIN domains d ON d.id = q.domain_id
        LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
-       WHERE q.deleted_at IS NULL AND (
+       WHERE q.deleted_at IS NULL
+         AND (q.status NOT IN ('DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN') OR q.author_id = $1)
+         AND (
          $2::boolean OR EXISTS (
            SELECT 1 FROM role_assignments scope_role
            WHERE scope_role.user_id = $1 AND scope_role.role IN ('MEMBER', 'DOMAIN_LEAD')
@@ -289,14 +295,6 @@ router.post('/', async (request, response) => {
   const parsed = questionDraftSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   const draft = parsed.data;
-  if (draft.round === 'r0' && draft.content.type !== 'mcq')
-    return sendError(
-      response,
-      422,
-      'INVALID_ROUND_TYPE',
-      'Round 0 only accepts MCQ questions.',
-    );
-
   try {
     const saved = await inTransaction(async (client) => {
       // A closed submission window should not prevent authors from preparing a
@@ -2174,7 +2172,9 @@ async function getReadableQuestion(
      JOIN domains d ON d.id = q.domain_id
      LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
      JOIN question_revisions r ON r.id = q.current_revision_id
-     WHERE q.id = $1 AND q.deleted_at IS NULL AND (
+     WHERE q.id = $1 AND q.deleted_at IS NULL
+       AND (q.status NOT IN ('DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN') OR q.author_id = $2)
+       AND (
        q.author_id = $2 OR $3::boolean OR EXISTS (
          SELECT 1 FROM role_assignments scope_role
          WHERE scope_role.user_id = $2 AND scope_role.role IN ('MEMBER', 'DOMAIN_LEAD')

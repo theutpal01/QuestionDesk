@@ -8,6 +8,10 @@ if (existsSync(localEnvPath)) process.loadEnvFile(localEnvPath);
 const connection = process.env.DATABASE_URL;
 if (!connection)
   throw new Error('Set DATABASE_URL before running database migrations.');
+if (!/^postgres(?:ql)?:\/\//i.test(connection))
+  throw new Error(
+    'DATABASE_URL must contain a postgres:// or postgresql:// URL. In .env, write DATABASE_URL=postgresql://… without repeating DATABASE_URL= in the value.',
+  );
 
 const url = new URL(connection);
 if (!['postgres:', 'postgresql:'].includes(url.protocol))

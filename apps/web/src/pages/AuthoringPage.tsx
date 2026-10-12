@@ -117,7 +117,8 @@ function questionFieldMessages(error: unknown): string[] {
 
 function actionErrorMessage(error: unknown, fallback: string) {
   const fieldMessages = questionFieldMessages(error);
-  if (fieldMessages.length) return fieldMessages.join(' ');
+  if (fieldMessages.length)
+    return 'Please review the question details shown above the form and try again.';
   return userFacingErrorMessage(
     error instanceof Error ? error.message : '',
     fallback,

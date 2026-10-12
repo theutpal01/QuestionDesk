@@ -114,6 +114,7 @@ router.get('/taxonomy', async (request, response) => {
 });
 
 router.get('/settings', async (_request, response) => {
+  response.setHeader('Cache-Control', 'no-store');
   try {
     const result = await query<{
       code: string;
@@ -253,19 +254,7 @@ router.get('/', async (request, response) => {
        LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
        WHERE q.deleted_at IS NULL
          AND (q.status NOT IN ('DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN') OR q.author_id = $1)
-         AND (
-         $2::boolean OR EXISTS (
-           SELECT 1 FROM role_assignments scope_role
-           WHERE scope_role.user_id = $1 AND scope_role.role IN ('MEMBER', 'DOMAIN_LEAD')
-             AND ((rd.code = 'R0' AND scope_role.scope = 'R0_GENERAL' AND scope_role.domain_id = q.domain_id)
-               OR (rd.code = 'R1' AND scope_role.scope = 'R1_SUBDOMAIN' AND scope_role.domain_id = q.domain_id AND scope_role.subdomain_id = q.subdomain_id))
-         ) OR EXISTS (
-           SELECT 1 FROM review_assignments ra JOIN role_assignments role
-             ON role.user_id = ra.reviewer_id AND role.role = 'DOMAIN_LEAD' AND role.scope = ra.scope
-               AND ((ra.scope = 'R0_GENERAL' AND role.domain_id = q.domain_id) OR (ra.scope = 'R1_SUBDOMAIN' AND role.subdomain_id = ra.subdomain_id))
-           WHERE ra.question_id = q.id AND ra.reviewer_id = $1
-         )
-       )
+         AND ($2::boolean OR q.author_id = $1)
        ORDER BY CASE WHEN $3::boolean OR q.author_id <> $1 THEN q.updated_at ELSE r.created_at END DESC LIMIT 200`,
       [auth.userId, admin, admin],
     );
@@ -2036,9 +2025,10 @@ async function enforcePolicy(
         )
       : null;
     if (
+      effective.deadline &&
       revision?.rows[0] &&
       revision.rows[0].revision_number > 1 &&
-      revision.rows[0].created_at.getTime() >= effective.deadline!.getTime()
+      revision.rows[0].created_at.getTime() >= effective.deadline.getTime()
     ) {
       revisionRequiresException = true;
       if (!allowAdminException || !canAuthorizeException)
@@ -2176,15 +2166,11 @@ async function getReadableQuestion(
        AND (q.status NOT IN ('DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN') OR q.author_id = $2)
        AND (
        q.author_id = $2 OR $3::boolean OR EXISTS (
-         SELECT 1 FROM role_assignments scope_role
-         WHERE scope_role.user_id = $2 AND scope_role.role IN ('MEMBER', 'DOMAIN_LEAD')
-           AND ((rd.code = 'R0' AND scope_role.scope = 'R0_GENERAL' AND scope_role.domain_id = q.domain_id)
-             OR (rd.code = 'R1' AND scope_role.scope = 'R1_SUBDOMAIN' AND scope_role.domain_id = q.domain_id AND scope_role.subdomain_id = q.subdomain_id))
-       ) OR EXISTS (
          SELECT 1 FROM review_assignments x JOIN role_assignments ra
            ON ra.user_id = x.reviewer_id AND ra.role = 'DOMAIN_LEAD' AND ra.scope = x.scope
                AND ((x.scope = 'R0_GENERAL' AND ra.domain_id = q.domain_id) OR (x.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = x.subdomain_id))
          WHERE x.question_id = q.id AND x.revision_id = q.current_revision_id AND x.reviewer_id = $2
+           AND x.stage = 'LEAD' AND x.completed_at IS NULL
        )
      )`,
     [id, auth.userId, isAdmin(auth)],

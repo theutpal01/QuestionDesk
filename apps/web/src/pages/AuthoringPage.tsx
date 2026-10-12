@@ -428,7 +428,8 @@ export function AuthoringPage() {
   >({ r0: ['single', 'multiple'], r1: ['single', 'multiple'] });
   const [allowedQuestionTypes, setAllowedQuestionTypes] = useState<
     Record<'r0' | 'r1', string[]>
-  >({ r0: ['MCQ'], r1: ['MCQ', 'WRITTEN'] });
+  >({ r0: [], r1: [] });
+  const [questionSettingsLoaded, setQuestionSettingsLoaded] = useState(false);
   const [explanation, setExplanation] = useState('');
   const [source, setSource] = useState('');
   const [tags, setTags] = useState('');
@@ -557,7 +558,10 @@ export function AuthoringPage() {
               taxonomy: 'Round 1 subdomains could not be loaded. Refresh this page before choosing a Round 1 question.',
             })),
           );
-        void fetch('/api/v1/questions/settings', { credentials: 'include' })
+        void fetch('/api/v1/questions/settings', {
+          credentials: 'include',
+          cache: 'no-store',
+        })
           .then(async (settingsResponse) => {
             if (!settingsResponse.ok) throw new Error('unavailable');
             const settings = (await settingsResponse.json()) as {
@@ -587,6 +591,7 @@ export function AuthoringPage() {
                 ]),
               ),
             }));
+            setQuestionSettingsLoaded(true);
             setSetupWarnings((current) => ({ ...current, settings: '' }));
           })
           .catch(() =>
@@ -1894,7 +1899,7 @@ export function AuthoringPage() {
                   <label className="field">
                     <span>Question type</span>
                     <select
-                      disabled={!scopeEditable}
+                      disabled={!scopeEditable || !questionSettingsLoaded}
                       value={type}
                       onChange={(event) =>
                         setType(event.target.value as typeof type)

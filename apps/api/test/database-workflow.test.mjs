@@ -107,6 +107,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     const secondLeadEmail = `second-lead-${suffix}@example.test`;
     const outOfScopeLeadEmail = `other-scope-lead-${suffix}@example.test`;
     const memberEmail = `member-${suffix}@example.test`;
+    const scopedPeerEmail = `scoped-peer-${suffix}@example.test`;
     const technical = await pool.query(
       "SELECT id FROM domains WHERE slug = 'technical'",
     );
@@ -143,6 +144,15 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     );
     await seedUser(memberEmail, 'Workflow Member', 'MEMBER');
     const memberUserId = sessions.get(memberEmail).userId;
+    const scopedPeerId = await seedUser(
+      scopedPeerEmail,
+      'Scoped Peer',
+      'MEMBER',
+    );
+    await pool.query(
+      "INSERT INTO role_assignments (user_id, role, scope, domain_id) VALUES ($1, 'MEMBER', 'R0_GENERAL', $2)",
+      [scopedPeerId, technical.rows[0].id],
+    );
     const adminSessionToken = `session-${randomUUID()}`;
     const adminCsrfToken = `csrf-${randomUUID()}`;
     await pool.query(
@@ -193,9 +203,6 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       'API should become ready with the migrated PostgreSQL database.',
     );
 
-    const design = await pool.query(
-      "SELECT id FROM domains WHERE slug = 'design'",
-    );
     const roleUpdate = await requestAs(
       adminEmail,
       `/admin/users/${memberUserId}/roles`,
@@ -206,7 +213,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
             {
               role: 'DOMAIN_LEAD',
               scope: 'R0_GENERAL',
-              domainId: design.rows[0].id,
+              domainId: technical.rows[0].id,
             },
           ],
         }),
@@ -225,7 +232,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       {
         role: 'DOMAIN_LEAD',
         scope: 'R0_GENERAL',
-        domain_id: design.rows[0].id,
+        domain_id: technical.rows[0].id,
       },
     ]);
 
@@ -609,6 +616,38 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     assert.equal(submitResponse.status, 200, JSON.stringify(submitBody));
     const submitted = submitBody.data;
     assert.equal(submitted.status, 'PENDING_LEAD');
+    const peerQuestions = await json(
+      await requestAs(scopedPeerEmail, '/questions'),
+    );
+    assert.ok(
+      !peerQuestions.data.some((item) => item.id === questionId),
+      'A scoped member should not see another member’s question in their list.',
+    );
+    assert.equal(
+      (await requestAs(scopedPeerEmail, `/questions/${questionId}`)).status,
+      404,
+      'A scoped member should not read another member’s private answer.',
+    );
+    assert.equal(
+      (
+        await requestAs(
+          scopedPeerEmail,
+          `/questions/${questionId}/history`,
+        )
+      ).status,
+      404,
+      'A scoped member should not read another member’s revision history.',
+    );
+    assert.equal(
+      (await requestAs(leadEmail, `/questions/${questionId}`)).status,
+      200,
+      'An assigned reviewer should still read the question for review.',
+    );
+    assert.equal(
+      (await requestAs(leadEmail, `/questions/${questionId}/history`)).status,
+      200,
+      'An assigned reviewer should still read history for review.',
+    );
     const reviewerDashboard = (
       await json(await requestAs(leadEmail, '/dashboard/me'))
     ).data;

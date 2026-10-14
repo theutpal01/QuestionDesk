@@ -32,6 +32,10 @@ type DashboardData = {
 };
 type Policy = {
   round: 'R0' | 'R1';
+  round_enabled: boolean;
+  round_open_at: string | null;
+  round_close_at: string | null;
+  round_timezone: string;
   scope_type: string;
   domain_slug: string | null;
   subdomain_slug: string | null;
@@ -40,8 +44,72 @@ type Policy = {
   recommended_count: number | null;
   opens_at: string | null;
   deadline: string | null;
+  late_submission_rule: 'CLOSE' | 'WARN' | 'ADMIN_EXCEPTION';
+  revision_after_deadline_rule: 'ALLOW' | 'ADMIN_EXCEPTION';
   timezone: string;
 };
+
+function policyWindowState(policy: Policy, now: number) {
+  const starts = [
+    policy.opens_at && {
+      at: policy.opens_at,
+      timezone: policy.timezone,
+      source: 'Contribution policy',
+    },
+    policy.round_open_at && {
+      at: policy.round_open_at,
+      timezone: policy.round_timezone,
+      source: 'Round schedule',
+    },
+  ].filter(
+    (item): item is { at: string; timezone: string; source: string } =>
+      Boolean(item),
+  );
+  const effectiveStart = starts.sort(
+    (left, right) => Date.parse(right.at) - Date.parse(left.at),
+  )[0];
+
+  if (!policy.round_enabled)
+    return {
+      label: 'Closed',
+      explanation: 'This round is disabled.',
+      opensAt: effectiveStart,
+    };
+  if (policy.round_close_at && Date.parse(policy.round_close_at) <= now)
+    return {
+      label: 'Closed',
+      explanation: 'The round-wide submission schedule has ended.',
+      opensAt: effectiveStart,
+    };
+  if (effectiveStart && Date.parse(effectiveStart.at) > now)
+    return {
+      label: 'Not open yet',
+      explanation: 'The submission window has not opened.',
+      opensAt: effectiveStart,
+    };
+  if (policy.deadline && Date.parse(policy.deadline) <= now) {
+    const lateState = {
+      CLOSE: {
+        label: 'Closed',
+        explanation: 'The contribution policy deadline has passed.',
+      },
+      WARN: {
+        label: 'Open late',
+        explanation: 'Late submissions are allowed with a warning.',
+      },
+      ADMIN_EXCEPTION: {
+        label: 'Exception required',
+        explanation: 'A late submission needs an administrator exception.',
+      },
+    }[policy.late_submission_rule];
+    return { ...lateState, opensAt: effectiveStart };
+  }
+  return {
+    label: 'Open',
+    explanation: 'Submissions are open.',
+    opensAt: effectiveStart,
+  };
+}
 
 export function DashboardPage() {
   const { session, loading, message } = usePortalSession();
@@ -87,16 +155,20 @@ export function DashboardPage() {
   }, [session]);
 
   useEffect(() => {
-    const nextOpening = policies
-      .map((policy) => (policy.opens_at ? Date.parse(policy.opens_at) : null))
-      .filter((opensAt): opensAt is number =>
-        opensAt !== null && opensAt > currentTime,
-      )
+    const nextTransition = policies
+      .flatMap((policy) => [
+        policy.opens_at,
+        policy.deadline,
+        policy.round_open_at,
+        policy.round_close_at,
+      ])
+      .map((at) => (at ? Date.parse(at) : null))
+      .filter((at): at is number => at !== null && at > currentTime)
       .sort((left, right) => left - right)[0];
-    if (nextOpening === undefined) return;
+    if (nextTransition === undefined) return;
     const timer = window.setTimeout(
       () => setCurrentTime(Date.now()),
-      Math.min(nextOpening - currentTime, 2_147_483_647),
+      Math.min(nextTransition - currentTime, 2_147_483_647),
     );
     return () => window.clearTimeout(timer);
   }, [currentTime, policies]);
@@ -165,7 +237,7 @@ export function DashboardPage() {
           <div className="section-heading">
             <div>
               <h2>Contribution progress</h2>
-              <p>Submission totals and deadlines for each active round.</p>
+              <p>Submission totals and the effective window for each policy.</p>
             </div>
           </div>
           {loadingData ? (
@@ -175,9 +247,7 @@ export function DashboardPage() {
           ) : policies.length ? (
             <div className="dashboard-policy-grid">
               {policies.map((policy, index) => {
-                const isOpen =
-                  !policy.opens_at ||
-                  Date.parse(policy.opens_at) <= currentTime;
+                const windowState = policyWindowState(policy, currentTime);
                 const progress = Math.min(
                   policy.min_count > 0
                     ? (policy.submitted_count / policy.min_count) * 100
@@ -199,44 +269,60 @@ export function DashboardPage() {
                           policy.scope_type.toLowerCase()}
                       </span>
                     </div>
-                    {isOpen ? (
-                      <>
-                        <div
-                          className="progress-track"
-                          role="progressbar"
-                          aria-label={`Contribution progress toward the ${policy.min_count} question minimum`}
-                          aria-valuemin={0}
-                          aria-valuemax={policy.min_count}
-                          aria-valuenow={Math.min(
-                            policy.submitted_count,
-                            policy.min_count,
-                          )}
-                        >
-                          <span style={{ width: `${progress}%` }} />
-                        </div>
+                    <p className="dashboard-window-state">
+                      <strong>{windowState.label}.</strong>{' '}
+                      {windowState.explanation}
+                    </p>
+                    {windowState.opensAt &&
+                      Date.parse(windowState.opensAt.at) > currentTime && (
                         <p>
-                          {policy.submitted_count} of {policy.min_count} minimum
-                          questions submitted
-                          {policy.recommended_count !== null &&
-                            ` · ${policy.recommended_count} recommended`}
+                          {windowState.opensAt.source} opens{' '}
+                          {new Date(windowState.opensAt.at).toLocaleString(
+                            undefined,
+                            { timeZone: windowState.opensAt.timezone },
+                          )}{' '}
+                          ({windowState.opensAt.timezone})
                         </p>
-                      </>
-                    ) : (
-                      <p>
-                        Opens{' '}
-                        {new Date(policy.opens_at ?? '').toLocaleString(
+                      )}
+                    <div
+                      className="progress-track"
+                      role="progressbar"
+                      aria-label={`Contribution progress toward the ${policy.min_count} question minimum`}
+                      aria-valuemin={0}
+                      aria-valuemax={policy.min_count}
+                      aria-valuenow={Math.min(
+                        policy.submitted_count,
+                        policy.min_count,
+                      )}
+                    >
+                      <span style={{ width: `${progress}%` }} />
+                    </div>
+                    <p>
+                      {policy.submitted_count} of {policy.min_count} minimum
+                      questions submitted
+                      {policy.recommended_count !== null &&
+                        ` · ${policy.recommended_count} recommended`}
+                    </p>
+                    {policy.round_close_at && (
+                      <small className="dashboard-deadline">
+                        <Clock3 size={14} /> Round closes{' '}
+                        {new Date(policy.round_close_at).toLocaleString(
                           undefined,
-                          { timeZone: policy.timezone },
-                        )}
-                      </p>
+                          { timeZone: policy.round_timezone },
+                        )}{' '}
+                        · {policy.round_timezone}
+                      </small>
                     )}
                     {policy.deadline && (
                       <small className="dashboard-deadline">
-                        <Clock3 size={14} /> Deadline{' '}
+                        <Clock3 size={14} /> Policy deadline{' '}
                         {new Date(policy.deadline).toLocaleString(undefined, {
                           timeZone: policy.timezone,
                         })}{' '}
-                        · {policy.timezone}
+                        · {policy.timezone} · late rule:{' '}
+                        {policy.late_submission_rule.toLowerCase().replaceAll('_', ' ')}
+                        {' '}· after-deadline revisions:{' '}
+                        {policy.revision_after_deadline_rule.toLowerCase().replaceAll('_', ' ')}
                       </small>
                     )}
                   </article>

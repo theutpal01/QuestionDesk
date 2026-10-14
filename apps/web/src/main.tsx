@@ -14,6 +14,9 @@ if (window.location.pathname === '/') {
 }
 
 const path = window.location.pathname;
+const isQuestionRoute =
+  path === '/questions/new' ||
+  /^\/questions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path);
 const page =
   path === '/reviews' ? (
     <ReviewPage />
@@ -25,8 +28,16 @@ const page =
     <DashboardPage />
   ) : path === '/membership' ? (
     <MembershipPage />
-  ) : (
+  ) : isQuestionRoute ? (
     <AuthoringPage />
+  ) : (
+    <main className="page-shell">
+      <section className="portal-card">
+        <h1>Page not found</h1>
+        <p>This page does not exist or the link is incorrect.</p>
+        <a className="submit-button" href="/dashboard">Go to dashboard</a>
+      </section>
+    </main>
   );
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

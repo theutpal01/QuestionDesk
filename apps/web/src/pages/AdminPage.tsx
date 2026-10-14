@@ -359,7 +359,7 @@ export function AdminPage() {
   const [confirmResync, setConfirmResync] = useState(false);
   const [recruitmentState, setRecruitmentState] = useState<RecruitmentAdminState | null>(null);
   const [recruitmentCatalog, setRecruitmentCatalog] = useState<RecruitmentCatalog | null>(null);
-  const [recruitmentPreview, setRecruitmentPreview] = useState<{ eligible_question_ids: string[]; eligible_count: number; excluded_count: number; excluded: Array<{ question_id: string; reason: string }>; estimated_bytes: number } | null>(null);
+  const [recruitmentPreview, setRecruitmentPreview] = useState<{ eligible_question_ids: string[]; eligible_revisions: Array<{ question_id: string; revision_id: string }>; preview_digest: string; eligible_count: number; excluded_count: number; excluded: Array<{ question_id: string; reason: string }>; estimated_bytes: number } | null>(null);
   const [recruitmentRounds, setRecruitmentRounds] = useState<Array<'R0' | 'R1'>>(['R0', 'R1']);
   const [mappingTargets, setMappingTargets] = useState<Record<string, string>>({});
   const [withdrawalForm, setWithdrawalForm] = useState({ questionId: '', revisionId: '', reason: '' });
@@ -1136,10 +1136,10 @@ export function AdminPage() {
   }
 
   async function queueRecruitmentSync() {
-    if (!recruitmentPreview?.eligible_question_ids.length) return;
+    if (!recruitmentPreview?.eligible_revisions.length) return;
     setBusy(true);
     try {
-      const result = await request<{ job_id: string; selected_count: number }>('/integrations/recruitment/sync-jobs', { method: 'POST', body: JSON.stringify({ rounds: recruitmentRounds, question_ids: recruitmentPreview.eligible_question_ids, limit: recruitmentPreview.eligible_question_ids.length }) });
+      const result = await request<{ job_id: string; selected_count: number }>('/integrations/recruitment/sync-jobs', { method: 'POST', body: JSON.stringify({ rounds: recruitmentRounds, question_ids: recruitmentPreview.eligible_question_ids, expected_revisions: recruitmentPreview.eligible_revisions, preview_digest: recruitmentPreview.preview_digest, limit: recruitmentPreview.eligible_revisions.length }) });
       setNotice(`Queued ${result.selected_count} approved question revisions for Recruitment.`);
       setRecruitmentPreview(null);
       await loadTab('recruitment');
@@ -1996,8 +1996,11 @@ export function AdminPage() {
             <p className="field-hint">
               Round 0 has a separate general question pool for each main domain and
               does not use subdomains. Each Round 1 question needs a main domain
-              and an eligible subdomain within it. Set the submission window and
-              question time limits for each round.
+              and an eligible subdomain within it. Round opening prevents
+              submissions before its date, and round closing is a hard end for
+              every contribution policy. Policy opening dates also apply; after
+              a policy deadline, its late-submission rule determines whether
+              submissions close, continue with a warning, or need an exception.
             </p>
             {roundSettings.map((setting) => {
               const errors = roundFieldErrors[setting.code] ?? {};
@@ -2686,6 +2689,14 @@ export function AdminPage() {
             <p className="section-intro">
               Configure minimums, targets, counting rule, timezone, dates, and
               late/revision handling explicitly.
+            </p>
+            <p className="field-hint">
+              Each enabled policy applies to its selected round and scope. Its
+              opening and deadline are optional. A round-wide opening date also
+              applies, and a round-wide closing date ends submissions for every
+              scope. After the policy deadline, the policy's late-submission
+              rule determines whether submissions close, continue with a
+              warning, or need an exception.
             </p>
             <div className="table-wrap">
               <table>

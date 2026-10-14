@@ -487,6 +487,17 @@ router.post('/me/membership', requireAuth, async (request, response) => {
       }
 
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [request.auth!.userId]);
+      const privilegedAssignment = await client.query(
+        `SELECT 1 FROM role_assignments
+         WHERE user_id = $1 AND role IN ('ADMIN', 'COMMUNITY_LEAD', 'DOMAIN_LEAD')
+         LIMIT 1`,
+        [request.auth!.userId],
+      );
+      if (privilegedAssignment.rowCount)
+        throw new MembershipSelectionError(
+          'Your role assignment is managed by an administrator. Contact an administrator to change it.',
+        );
+
       const existingMembership = await client.query(
         `SELECT 1 FROM role_assignments
          WHERE user_id = $1 AND role = 'MEMBER' AND scope <> 'NONE'

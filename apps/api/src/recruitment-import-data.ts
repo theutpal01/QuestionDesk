@@ -8,6 +8,7 @@ import {
 type Selection = {
   rounds: Array<'R0' | 'R1'>;
   questionIds: string[];
+  expectedRevisions?: Array<{ questionId: string; revisionId: string }>;
   limit: number;
 };
 
@@ -114,10 +115,18 @@ export async function loadRecruitmentImportSelection(
 
   const excluded: RecruitmentSelection['excluded'] = [];
   const selectedIds = new Set(selection.questionIds);
+  const expectedRevisions = new Map(
+    (selection.expectedRevisions ?? []).map(({ questionId, revisionId }) => [questionId, revisionId]),
+  );
   const seenIds = new Set(questions.rows.map((row) => row.id));
   const items: RecruitmentImportItemV1[] = [];
   const identities: RecruitmentSelection['identities'] = [];
   for (const row of questions.rows) {
+    const expectedRevisionId = expectedRevisions.get(row.id);
+    if (expectedRevisionId && expectedRevisionId !== row.revision_id) {
+      excluded.push({ question_id: row.id, revision_id: row.revision_id, reason: 'REVISION_CHANGED' });
+      continue;
+    }
     const domainTarget = mappings.get(`DOMAIN:${row.domain_id}`);
     const subdomainTarget = row.subdomain_id
       ? mappings.get(`SUBDOMAIN:${row.subdomain_id}`)

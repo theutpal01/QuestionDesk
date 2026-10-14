@@ -46,11 +46,20 @@ import {
 import { FcGoogle } from 'react-icons/fc';
 
 type Option = { id: string; text: string; image?: UploadedImage | undefined };
+type EditableQuestionType = 'mcq' | 'coding' | 'written';
 type UploadState = {
   status: 'uploading' | 'uploaded' | 'error';
   progress: number;
   message?: string;
 };
+
+function firstAllowedQuestionType(
+  allowedTypes: string[],
+): Exclude<EditableQuestionType, 'coding'> | undefined {
+  if (allowedTypes.includes('MCQ')) return 'mcq';
+  if (allowedTypes.includes('WRITTEN')) return 'written';
+  return undefined;
+}
 
 class DraftFieldValidationError extends Error {
   constructor(readonly messages: string[]) {
@@ -145,12 +154,18 @@ type AuthState =
     };
 type MemberPolicy = {
   round: 'R0' | 'R1';
+  round_enabled: boolean;
+  round_open_at: string | null;
+  round_close_at: string | null;
+  round_timezone: string;
   scope_type: 'ROUND' | 'DOMAIN' | 'SUBDOMAIN' | 'COHORT';
   domain_slug: string | null;
   subdomain_slug: string | null;
   timezone: string;
   opens_at: string | null;
   deadline: string | null;
+  late_submission_rule: 'CLOSE' | 'WARN' | 'ADMIN_EXCEPTION';
+  revision_after_deadline_rule: 'ALLOW' | 'ADMIN_EXCEPTION';
   submitted_count: number;
 };
 type QuestionDomain = { slug: string; name: string; category: string };
@@ -417,7 +432,7 @@ export function AuthoringPage() {
   const [eligibleSubdomains, setEligibleSubdomains] = useState<
     Array<{ slug: string; name: string; domain_slug: string }>
   >([]);
-  const [type, setType] = useState<'mcq' | 'coding' | 'written'>('mcq');
+  const [type, setType] = useState<EditableQuestionType>('mcq');
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [options, setOptions] = useState<Option[]>(createBlankOptions);
@@ -429,6 +444,10 @@ export function AuthoringPage() {
   const [allowedQuestionTypes, setAllowedQuestionTypes] = useState<
     Record<'r0' | 'r1', string[]>
   >({ r0: [], r1: [] });
+  const [enabledRounds, setEnabledRounds] = useState<Record<'r0' | 'r1', boolean>>({
+    r0: false,
+    r1: false,
+  });
   const [questionSettingsLoaded, setQuestionSettingsLoaded] = useState(false);
   const [explanation, setExplanation] = useState('');
   const [source, setSource] = useState('');
@@ -567,6 +586,7 @@ export function AuthoringPage() {
             const settings = (await settingsResponse.json()) as {
               data?: Array<{
                 code: string;
+                enabled: boolean;
                 allowed_types: string[];
                 mcq_answer_modes: Array<'single' | 'multiple'>;
               }>;
@@ -582,6 +602,29 @@ export function AuthoringPage() {
                 ]),
               ),
             }));
+            const nextEnabledRounds = Object.fromEntries(
+              roundSettings.map((item) => [
+                item.code.toLowerCase(),
+                item.enabled,
+              ]),
+            ) as Record<'r0' | 'r1', boolean>;
+            setEnabledRounds((current) => ({ ...current, ...nextEnabledRounds }));
+            if (!questionIdRef.current) {
+              const firstEnabledRound = (['r0', 'r1'] as const).find(
+                (code) => nextEnabledRounds[code],
+              );
+              if (firstEnabledRound) {
+                setRound(firstEnabledRound);
+                const types = roundSettings.find(
+                  (item) => item.code.toLowerCase() === firstEnabledRound,
+                )?.allowed_types ?? [];
+                setType((current) =>
+                  types.includes(current.toUpperCase())
+                    ? current
+                    : firstAllowedQuestionType(types) ?? current,
+                );
+              }
+            }
             setAllowedMcqModes((current) => ({
               ...current,
               ...Object.fromEntries(
@@ -712,6 +755,15 @@ export function AuthoringPage() {
       setDraftReady(true);
     })();
   }, []);
+
+  useEffect(() => {
+    if (!questionSettingsLoaded || questionIdRef.current) return;
+    const allowedTypes = allowedQuestionTypes[round];
+    setType((currentType) => {
+      if (allowedTypes.includes(currentType.toUpperCase())) return currentType;
+      return firstAllowedQuestionType(allowedTypes) ?? currentType;
+    });
+  }, [allowedQuestionTypes, questionSettingsLoaded, round]);
 
   async function refreshQuestionHistory(id: string) {
     const requestId = ++historyRequestRef.current;
@@ -936,6 +988,9 @@ export function AuthoringPage() {
     ['DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN'].includes(
       questionStatus ?? '',
     );
+  const noEnabledRounds =
+    questionSettingsLoaded && !Object.values(enabledRounds).some(Boolean);
+  const roundUnavailableForNewQuestion = noEnabledRounds && !questionIdRef.current;
   const importantRevisionIds = new Set([
     ...(questionHistory?.submissions.flatMap((submission) =>
       submission.revision_id ? [submission.revision_id] : [],
@@ -1309,15 +1364,7 @@ export function AuthoringPage() {
         throw new Error(
           result.error?.message ?? 'The question could not be submitted.',
         );
-      setQuestionStatus(result.data?.status ?? 'SUBMITTED');
-      setIsDirty(false);
-      setSaveState('saved');
-      notifySuccess(
-        result.data?.routingIssue
-          ? 'Submitted. An administrator must assign an eligible lead before review can continue.'
-          : 'Submitted for lead review.',
-      );
-      void refreshQuestionHistory(saved.id);
+      window.location.assign(`/questions/${saved.id}`);
     } catch (error) {
       setSaveState('error');
       notifyError(actionErrorMessage(error, 'The question could not be submitted.'));
@@ -1764,9 +1811,32 @@ export function AuthoringPage() {
                   <span>{activePolicy.submitted_count} submitted</span>
                 </div>
                 <div className="progress-dates">
+                  {!activePolicy.round_enabled && (
+                    <span>This round is disabled.</span>
+                  )}
+                  {activePolicy.round_open_at && (
+                    <span>
+                      Round schedule opens{' '}
+                      {formatPolicyDate(
+                        activePolicy.round_open_at,
+                        activePolicy.round_timezone,
+                      )}{' '}
+                      ({activePolicy.round_timezone})
+                    </span>
+                  )}
+                  {activePolicy.round_close_at && (
+                    <span>
+                      Round schedule closes{' '}
+                      {formatPolicyDate(
+                        activePolicy.round_close_at,
+                        activePolicy.round_timezone,
+                      )}{' '}
+                      ({activePolicy.round_timezone})
+                    </span>
+                  )}
                   {activePolicy.opens_at && (
                     <span>
-                      Opens{' '}
+                      Policy opens{' '}
                       {formatPolicyDate(
                         activePolicy.opens_at,
                         activePolicy.timezone,
@@ -1775,7 +1845,7 @@ export function AuthoringPage() {
                   )}
                   {activePolicy.deadline ? (
                     <span>
-                      Deadline{' '}
+                      Policy deadline{' '}
                       {formatPolicyDate(
                         activePolicy.deadline,
                         activePolicy.timezone,
@@ -1785,6 +1855,20 @@ export function AuthoringPage() {
                   ) : (
                     <span>No deadline set</span>
                   )}
+                  <span>
+                    After the policy deadline, submissions{' '}
+                    {activePolicy.late_submission_rule === 'CLOSE'
+                      ? 'close.'
+                      : activePolicy.late_submission_rule === 'WARN'
+                        ? 'continue with a warning.'
+                        : 'need an administrator exception.'}
+                  </span>
+                  <span>
+                    Revisions after the deadline{' '}
+                    {activePolicy.revision_after_deadline_rule === 'ALLOW'
+                      ? 'are allowed.'
+                      : 'need an administrator exception.'}
+                  </span>
                 </div>
               </>
             ) : (
@@ -1857,6 +1941,12 @@ export function AuthoringPage() {
                   </div>
                 </div>
               )}
+              {noEnabledRounds && (
+                <div className="portal-notice warning" role="alert">
+                  <strong>No question rounds are enabled.</strong>{' '}
+                  Ask an administrator to enable a round before creating a question.
+                </div>
+              )}
               {fieldErrors.length > 0 && (
                 <div className="portal-notice error" role="alert">
                   <div>
@@ -1871,13 +1961,13 @@ export function AuthoringPage() {
               )}
               <fieldset
                 className="question-editor-fields"
-                disabled={questionReadOnly}
+                disabled={questionReadOnly || roundUnavailableForNewQuestion}
               >
                 <div className="field-row two-columns">
                   <label className="field">
                     <span>Round</span>
                     <select
-                      disabled={!scopeEditable}
+                      disabled={!scopeEditable || !questionSettingsLoaded}
                       value={round}
                       onChange={(event) => {
                         const next = event.target.value as 'r0' | 'r1';
@@ -1886,14 +1976,20 @@ export function AuthoringPage() {
                           !allowedQuestionTypes[next].includes(
                             type.toUpperCase(),
                           )
-                        )
-                          setType('mcq');
+                        ) {
+                          const nextType = firstAllowedQuestionType(
+                            allowedQuestionTypes[next],
+                          );
+                          if (nextType) setType(nextType);
+                        }
                       }}
                     >
-                      <option value="r0">
-                        Round 0: General by main domain
+                      <option value="r0" disabled={!enabledRounds.r0}>
+                        {`Round 0: General by main domain${enabledRounds.r0 ? '' : ' (disabled)'}`}
                       </option>
-                      <option value="r1">Round 1: By subdomain</option>
+                      <option value="r1" disabled={!enabledRounds.r1}>
+                        {`Round 1: By subdomain${enabledRounds.r1 ? '' : ' (disabled)'}`}
+                      </option>
                     </select>
                   </label>
                   <label className="field">
@@ -1908,9 +2004,21 @@ export function AuthoringPage() {
                       {allowedQuestionTypes[round].includes('MCQ') && (
                         <option value="mcq">Multiple choice</option>
                       )}
+                      {type === 'mcq' &&
+                        !allowedQuestionTypes[round].includes('MCQ') && (
+                          <option value="mcq" disabled>
+                            Multiple choice (unavailable in this round)
+                          </option>
+                        )}
                       {allowedQuestionTypes[round].includes('WRITTEN') && (
                         <option value="written">Written response</option>
                       )}
+                      {type === 'written' &&
+                        !allowedQuestionTypes[round].includes('WRITTEN') && (
+                          <option value="written" disabled>
+                            Written response (unavailable in this round)
+                          </option>
+                        )}
                       {type === 'coding' && (
                         <option value="coding" disabled>
                           Coding (existing question)
@@ -2380,6 +2488,7 @@ export function AuthoringPage() {
                       type="button"
                       className="save-button"
                       disabled={
+                        roundUnavailableForNewQuestion ||
                         saveState === 'saving' ||
                         saveState === 'submitting' ||
                         hasUploadingImage
@@ -2393,6 +2502,7 @@ export function AuthoringPage() {
                       type="button"
                       className="submit-button"
                       disabled={
+                        roundUnavailableForNewQuestion ||
                         saveState === 'saving' ||
                         saveState === 'submitting' ||
                         hasUploadingImage

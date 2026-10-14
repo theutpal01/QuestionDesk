@@ -1319,6 +1319,8 @@ const sheetsSchema = z
 const recruitmentSelectionSchema = z.object({
   rounds: z.array(z.enum(['R0', 'R1'])).min(1).max(2),
   question_ids: z.array(z.uuid()).max(100).default([]),
+  expected_revisions: z.array(z.object({ question_id: z.uuid(), revision_id: z.uuid() })).max(100).optional(),
+  preview_digest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   limit: z.number().int().min(1).max(100).default(100),
 });
 
@@ -1437,7 +1439,10 @@ router.post('/integrations/recruitment/dry-run', async (request, response) => {
   if (!parsed.success) return validationError(response, parsed.error);
   try {
     const selection = await loadRecruitmentImportSelection(databasePool!, { rounds: parsed.data.rounds, questionIds: parsed.data.question_ids, limit: parsed.data.limit });
-    response.json({ data: { eligible_question_ids: selection.identities.map((item) => item.questionId), eligible_count: selection.items.length,
+    response.json({ data: { eligible_question_ids: selection.identities.map((item) => item.questionId),
+      eligible_revisions: selection.identities.map((item) => ({ question_id: item.questionId, revision_id: item.revisionId })),
+      preview_digest: payloadDigest(selection.items),
+      eligible_count: selection.items.length,
       excluded_count: selection.excluded.length, excluded: selection.excluded, estimated_bytes: Buffer.byteLength(canonicalJson(selection.items)) } });
   } catch { response.status(503).json({ error: { code: 'RECRUITMENT_DRY_RUN_FAILED', message: 'The export preview could not be created.' } }); }
 });
@@ -1447,29 +1452,61 @@ router.post('/integrations/recruitment/sync-jobs', async (request, response) => 
   if (!recruitmentIntegrationConfigured()) return sendError(response, 409, 'RECRUITMENT_CREDENTIAL_MISSING', 'Configure the Recruitment API URL and token on the API server.');
   const parsed = recruitmentSelectionSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
+  const expectedRevisions = parsed.data.expected_revisions ?? [];
+  if (!parsed.data.preview_digest)
+    return sendError(response, 422, 'PREVIEW_DIGEST_REQUIRED', 'Run the dry-run preview again before queueing this sync.');
+  const expectedQuestionIds = expectedRevisions.map((item) => item.question_id);
+  if (!expectedRevisions.length || new Set(expectedQuestionIds).size !== expectedQuestionIds.length ||
+      parsed.data.question_ids.length !== expectedQuestionIds.length ||
+      parsed.data.question_ids.some((id) => !expectedQuestionIds.includes(id)))
+    return sendError(response, 422, 'PREVIEWED_REVISIONS_REQUIRED', 'Queue the exact question revisions returned by the dry run. Run the preview again if it has expired.');
   try {
-    const selected = await loadRecruitmentImportSelection(databasePool!, { rounds: parsed.data.rounds, questionIds: parsed.data.question_ids, limit: parsed.data.limit });
-    if (parsed.data.question_ids.length && (selected.identities.length !== parsed.data.question_ids.length || selected.excluded.length))
-      return sendError(response, 422, 'SELECTION_CONTAINS_INELIGIBLE_QUESTIONS', 'Every explicitly selected question must be approved, current, mapped, and integration-ready. Review the dry run.');
-    if (!selected.items.length) return sendError(response, 422, 'NO_ELIGIBLE_QUESTIONS', 'No eligible questions were found for this sync.');
     const sourceBatchId = randomUUID();
-    const payload = { schema_version: 1 as const, source: 'questiondesk' as const, source_batch_id: sourceBatchId, created_at: new Date().toISOString(), items: selected.items };
-    const parsedPayload = validateRecruitmentBatchPayload(payload);
-    if (!parsedPayload.success) return sendError(response, 422, 'INVALID_EXPORT_PAYLOAD', 'The selected questions do not satisfy the integration contract.');
-    const body = canonicalJson(parsedPayload.data);
-    if (Buffer.byteLength(body) > 2 * 1024 * 1024) return sendError(response, 413, 'BATCH_TOO_LARGE', 'This batch exceeds 2 MiB; select fewer questions.');
-    const digest = payloadDigest(parsedPayload.data);
     const job = await inTransaction(async (client) => {
+      // Hold the source rows stable from the final eligibility check through
+      // job insertion. Editing, archiving, or withdrawing a question takes the
+      // same row lock and therefore cannot invalidate the preview mid-queue.
+      const locked = await client.query<{ id: string }>(
+        `SELECT id FROM questions WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`,
+        [parsed.data.question_ids],
+      );
+      if (locked.rowCount !== parsed.data.question_ids.length)
+        throw new AdminFailure(422, 'SELECTION_CONTAINS_INELIGIBLE_QUESTIONS', 'A selected question is no longer available. Run the preview again.');
+
+      const selected = await loadRecruitmentImportSelection(client, {
+        rounds: parsed.data.rounds,
+        questionIds: parsed.data.question_ids,
+        expectedRevisions: expectedRevisions.map((item) => ({ questionId: item.question_id, revisionId: item.revision_id })),
+        limit: parsed.data.limit,
+      });
+      if (selected.identities.length !== parsed.data.question_ids.length || selected.excluded.length)
+        throw new AdminFailure(422, 'SELECTION_CONTAINS_INELIGIBLE_QUESTIONS', 'Every selected question must still be approved, current, mapped, and integration-ready. Run the preview again.');
+      if (!selected.items.length)
+        throw new AdminFailure(422, 'NO_ELIGIBLE_QUESTIONS', 'No eligible questions were found for this sync.');
+      if (payloadDigest(selected.items) !== parsed.data.preview_digest)
+        throw new AdminFailure(409, 'PREVIEW_CONFIGURATION_CHANGED', 'Question mappings or export settings changed after this preview. Run the preview again.');
+
+      const payload = { schema_version: 1 as const, source: 'questiondesk' as const, source_batch_id: sourceBatchId, created_at: new Date().toISOString(), items: selected.items };
+      const parsedPayload = validateRecruitmentBatchPayload(payload);
+      if (!parsedPayload.success)
+        throw new AdminFailure(422, 'INVALID_EXPORT_PAYLOAD', 'The selected questions do not satisfy the integration contract.');
+      const body = canonicalJson(parsedPayload.data);
+      if (Buffer.byteLength(body) > 2 * 1024 * 1024)
+        throw new AdminFailure(413, 'BATCH_TOO_LARGE', 'This batch exceeds 2 MiB; select fewer questions.');
+      const digest = payloadDigest(parsedPayload.data);
       const inserted = await client.query<{ id: string }>(`INSERT INTO recruitment_sync_jobs (source_batch_id, environment, status, request_payload, request_digest, item_count, created_by)
         VALUES ($1, $2, 'QUEUED', $3::jsonb, $4, $5, $6) RETURNING id`,
         [sourceBatchId, process.env.RECRUITMENT_ENVIRONMENT ?? process.env.NODE_ENV ?? 'development', body, digest, selected.items.length, request.auth!.userId]);
       const id = inserted.rows[0]!.id;
       for (const identity of selected.identities) await client.query(`INSERT INTO recruitment_sync_items (job_id, question_id, revision_id, item_index, status) VALUES ($1, $2, $3, $4, 'QUEUED')`, [id, identity.questionId, identity.revisionId, identity.itemIndex]);
       await audit(client, request.auth!, 'RECRUITMENT_SYNC_QUEUED', 'RECRUITMENT_SYNC_JOB', id, { sourceBatchId, count: selected.items.length, digest });
-      return { id };
+      return { id, selectedCount: selected.items.length };
     });
-    response.status(202).json({ data: { job_id: job.id, source_batch_id: sourceBatchId, selected_count: selected.items.length } });
-  } catch { response.status(503).json({ error: { code: 'RECRUITMENT_SYNC_QUEUE_FAILED', message: 'The immutable sync job could not be queued.' } }); }
+    response.status(202).json({ data: { job_id: job.id, source_batch_id: sourceBatchId, selected_count: job.selectedCount } });
+  } catch (error) {
+    if (error instanceof AdminFailure) return sendAdminFailure(response, error, error.message);
+    response.status(503).json({ error: { code: 'RECRUITMENT_SYNC_QUEUE_FAILED', message: 'The immutable sync job could not be queued.' } });
+  }
 });
 
 router.get('/integrations/recruitment/sync-jobs/:id', async (request, response) => {

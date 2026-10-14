@@ -236,6 +236,29 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       },
     ]);
 
+    const privilegedMembership = await requestAs(
+      memberEmail,
+      '/auth/me/membership',
+      {
+        method: 'POST',
+        body: JSON.stringify({ domainId: technical.rows[0].id }),
+      },
+    );
+    assert.equal(
+      privilegedMembership.status,
+      422,
+      'Privileged users must not self-assign a member domain scope.',
+    );
+    const selfAssignedScope = await pool.query(
+      "SELECT 1 FROM role_assignments WHERE user_id = $1 AND role = 'MEMBER' AND scope = 'R0_GENERAL'",
+      [memberUserId],
+    );
+    assert.equal(
+      selfAssignedScope.rowCount,
+      0,
+      'The rejected membership request must not create a member scope.',
+    );
+
     const memberMe = await requestAs(memberEmail, '/auth/me');
     assert.equal(memberMe.status, 200);
     assert.equal((await json(memberMe)).data.user.email, memberEmail);
@@ -472,6 +495,17 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       }),
     });
     assert.equal(closedR1Settings.status, 200);
+    const roundOne = await pool.query("SELECT id FROM rounds WHERE code = 'R1'");
+    await pool.query(
+      "DELETE FROM contribution_policies WHERE round_id = $1 AND scope_type = 'ROUND'",
+      [roundOne.rows[0].id],
+    );
+    await pool.query(
+      `INSERT INTO contribution_policies
+         (round_id, scope_type, timezone, min_count, counting_rule, late_submission_rule, revision_after_deadline_rule, created_by)
+       VALUES ($1, 'ROUND', 'UTC', 0, 'SUBMITTED', 'WARN', 'ALLOW', $2)`,
+      [roundOne.rows[0].id, adminUserId],
+    );
     const closedRoundQuestion = await requestAs(memberEmail, '/questions', {
       method: 'POST',
       body: JSON.stringify({
@@ -494,8 +528,22 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         },
       }),
     });
-    assert.equal(closedRoundQuestion.status, 409);
-    assert.equal((await json(closedRoundQuestion)).error.code, 'ROUND_CLOSED');
+    assert.equal(closedRoundQuestion.status, 201);
+    const closedDraft = (await json(closedRoundQuestion)).data;
+    const closedSubmission = await requestAs(
+      memberEmail,
+      `/questions/${closedDraft.id}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ expectedVersion: closedDraft.version }),
+      },
+    );
+    assert.equal(closedSubmission.status, 409);
+    assert.equal((await json(closedSubmission)).error.code, 'ROUND_CLOSED');
+    await pool.query(
+      "DELETE FROM contribution_policies WHERE round_id = $1 AND scope_type = 'ROUND'",
+      [roundOne.rows[0].id],
+    );
     const content = {
       type: 'mcq',
       title: 'Trace a Python function',

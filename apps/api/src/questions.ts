@@ -121,7 +121,7 @@ router.get('/settings', async (_request, response) => {
       allowed_types: string[];
       mcq_answer_modes: string[];
     }>(
-      `SELECT code, allowed_types, mcq_answer_modes FROM rounds WHERE enabled ORDER BY code`,
+      `SELECT code, enabled, allowed_types, mcq_answer_modes FROM rounds ORDER BY code`,
     );
     response.json({ data: result.rows });
   } catch {
@@ -139,6 +139,10 @@ router.get('/policies/me', async (request, response) => {
     const policies = await query<{
       id: string;
       round: string;
+      round_enabled: boolean;
+      round_open_at: Date | null;
+      round_close_at: Date | null;
+      round_timezone: string;
       scope_type: string;
       domain_slug: string | null;
       subdomain_slug: string | null;
@@ -152,7 +156,9 @@ router.get('/policies/me', async (request, response) => {
       late_submission_rule: string;
       revision_after_deadline_rule: string;
     }>(
-      `SELECT p.id, rd.code AS round, p.scope_type, d.slug AS domain_slug, sd.slug AS subdomain_slug, p.cohort_key,
+      `SELECT p.id, rd.code AS round, rd.enabled AS round_enabled,
+         rd.open_at AS round_open_at, rd.close_at AS round_close_at,
+         rd.timezone AS round_timezone, p.scope_type, d.slug AS domain_slug, sd.slug AS subdomain_slug, p.cohort_key,
          p.timezone, p.min_count, p.recommended_count, p.counting_rule, p.opens_at, p.deadline,
          p.late_submission_rule, p.revision_after_deadline_rule
        FROM contribution_policies p JOIN rounds rd ON rd.id = p.round_id JOIN users author ON author.id = $1
@@ -297,6 +303,7 @@ router.post('/', async (request, response) => {
         draft.subdomainSlug,
         draft.content.type,
         draft.content.durationSeconds,
+        true,
         true,
       );
       if (
@@ -1950,6 +1957,12 @@ async function enforcePolicy(
       'SUBMISSIONS_NOT_OPEN',
       'The round has not opened yet.',
     );
+  if (schedule.close_at && schedule.close_at.getTime() <= Date.now())
+    throw new ApiFailure(
+      409,
+      'ROUND_CLOSED',
+      'The round-wide submission schedule has ended.',
+    );
   const currentDuration = await client.query<{ duration_seconds: number }>(
     `SELECT duration_seconds FROM question_revisions WHERE id = $1`,
     [question.current_revision_id],
@@ -2003,8 +2016,7 @@ async function enforcePolicy(
       'The contribution window has not opened yet.',
     );
   const isLate = Boolean(
-    (effective.deadline && effective.deadline.getTime() <= now) ||
-    (schedule.close_at && schedule.close_at.getTime() <= now),
+    effective.deadline && effective.deadline.getTime() <= now,
   );
   const canAuthorizeException =
     isAdmin(auth) ||

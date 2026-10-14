@@ -26,7 +26,7 @@ try {
         body?.data?.schema === 'ready'
       ) {
         process.stdout.write(
-          'API readiness smoke check passed against PostgreSQL and migration 008.\n',
+          'API readiness smoke check passed against PostgreSQL and the required schema migrations.\n',
         );
         passed = true;
         break;

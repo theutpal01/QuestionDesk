@@ -595,7 +595,7 @@ export function rateLimit(
     const actor =
       identity === 'user' && request.auth
         ? request.auth.userId
-        : (request.socket.remoteAddress ?? 'unknown');
+        : (request.ip || 'unknown');
     const bucketHash = hash(`${scope}:${actor}`);
     try {
       const bucket = await query<{ request_count: number }>(

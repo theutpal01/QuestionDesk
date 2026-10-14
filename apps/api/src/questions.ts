@@ -745,6 +745,22 @@ router.post('/:id/archive', async (request, response) => {
         'UPDATE questions SET deleted_at = now(), updated_at = now() WHERE id = $1',
         [question.id],
       );
+      if (question.published_revision_id) {
+        await client.query(
+          `INSERT INTO outbox_events (event_type, deduplication_key, aggregate_id, payload)
+           VALUES ('QUESTION_UNPUBLISHED', $1, $2, $3::jsonb)
+           ON CONFLICT (deduplication_key) DO NOTHING`,
+          [
+            `sheet-unpublish:${question.id}:${question.published_revision_id}`,
+            question.id,
+            JSON.stringify({
+              questionId: question.id,
+              revisionId: question.published_revision_id,
+              round: question.round,
+            }),
+          ],
+        );
+      }
       await recordAudit(
         client,
         request.auth!.userId,

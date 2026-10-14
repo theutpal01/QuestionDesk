@@ -466,7 +466,7 @@ export async function upsertRow(
     const rowNumber = index + 1;
     await sheetsRequest(
       integration.spreadsheet_id,
-      `/values/${encodeURIComponent(`${quoteTab(tab)}!A${rowNumber}:X${rowNumber}`)}?valueInputOption=RAW`,
+      `/values/${encodeURIComponent(`${quoteTab(tab)}!A${rowNumber}:Y${rowNumber}`)}?valueInputOption=RAW`,
       'PUT',
       { values: [row] },
     );
@@ -499,7 +499,7 @@ async function ensureHeaders(
   )?.properties?.sheetId;
   if (sheetId === undefined)
     throw new Error(`Configured Google Sheet tab not found: ${tab}`);
-  const range = `${quoteTab(tab)}!A1:X1`;
+  const range = `${quoteTab(tab)}!A1:Y1`;
   const current = await sheetsRequest<{ values?: string[][] }>(
     integration.spreadsheet_id,
     `/values/${encodeURIComponent(range)}`,

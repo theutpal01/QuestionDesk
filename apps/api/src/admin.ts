@@ -1488,7 +1488,7 @@ router.post('/integrations/recruitment/sync-jobs/:id/retry', async (request, res
     const updated = await inTransaction(async (client) => {
       const result = await client.query(`UPDATE recruitment_sync_jobs SET status = 'QUEUED', attempts = 0, last_error_code = NULL, last_error_detail = NULL, next_attempt_at = now(), updated_at = now()
         WHERE id = $1 AND status = 'FAILED' RETURNING id, source_batch_id`, [request.params.id]);
-      if (!result.rows[0]) throw new AdminFailure(409, 'RECRUITMENT_JOB_NOT_RETRYABLE', 'Only failed or rejected jobs can be retried.');
+      if (!result.rows[0]) throw new AdminFailure(409, 'RECRUITMENT_JOB_NOT_RETRYABLE', 'Only failed jobs can be retried.');
       await audit(client, request.auth!, 'RECRUITMENT_SYNC_RETRIED', 'RECRUITMENT_SYNC_JOB', request.params.id!, {});
       return result.rows[0];
     });
@@ -1501,6 +1501,7 @@ router.post('/integrations/recruitment/withdrawals', async (request, response) =
     if ((value.scope === 'REVISION') !== Boolean(value.source_revision_id)) ctx.addIssue({ code: 'custom', path: ['source_revision_id'], message: 'A revision ID is required only for revision withdrawals.' });
   }).safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
+  if (!recruitmentIntegrationEnabled()) return sendError(response, 409, 'RECRUITMENT_INTEGRATION_DISABLED', 'Enable the Recruitment integration in the API environment first.');
   if (!recruitmentIntegrationConfigured()) return sendError(response, 409, 'RECRUITMENT_CREDENTIAL_MISSING', 'Configure the Recruitment API URL and token on the API server.');
   try {
     const created = await inTransaction(async (client) => {

@@ -35,6 +35,8 @@ export async function processRecruitmentSyncJobs(
   pool: Pool,
   maxJobs = 5,
 ): Promise<{ processed: number; lockAcquired: boolean }> {
+  if (!recruitmentIntegrationEnabled() || !recruitmentIntegrationConfigured())
+    return { processed: 0, lockAcquired: false };
   const lockClient = await pool.connect();
   let acquired = false;
   try {
@@ -46,7 +48,12 @@ export async function processRecruitmentSyncJobs(
     if (!acquired) return { processed: 0, lockAcquired: false };
     let processed = 0;
     while (processed < maxJobs) {
-      const didWork = (await processOneBatch(pool)) || (await processOneWithdrawal(pool));
+      const kind = await nextRecruitmentJobKind(pool);
+      if (!kind) break;
+      const didWork =
+        kind === 'BATCH'
+          ? await processOneBatch(pool)
+          : await processOneWithdrawal(pool);
       if (!didWork) break;
       processed += 1;
     }
@@ -69,7 +76,12 @@ export function startRecruitmentSyncWorker(
   let stopping = false;
   let running = false;
   const tick = async () => {
-    if (stopping || running || !recruitmentIntegrationEnabled()) return;
+    if (
+      stopping ||
+      running ||
+      !recruitmentIntegrationEnabled() ||
+      !recruitmentIntegrationConfigured()
+    ) return;
     running = true;
     try {
       await processRecruitmentSyncJobs(pool, 1);
@@ -87,6 +99,23 @@ export function startRecruitmentSyncWorker(
     clearInterval(timer);
     while (running) await new Promise((resolve) => setTimeout(resolve, 20));
   };
+}
+
+async function nextRecruitmentJobKind(
+  pool: Pool,
+): Promise<'BATCH' | 'WITHDRAWAL' | null> {
+  const result = await pool.query<{ kind: 'BATCH' | 'WITHDRAWAL' }>(
+    `SELECT kind FROM (
+       SELECT 'BATCH'::text AS kind, created_at FROM recruitment_sync_jobs
+       WHERE status IN ('QUEUED', 'SENDING') AND next_attempt_at <= now()
+         AND (status = 'QUEUED' OR updated_at < now() - interval '2 minutes')
+       UNION ALL
+       SELECT 'WITHDRAWAL'::text AS kind, created_at FROM recruitment_withdrawal_jobs
+       WHERE status IN ('QUEUED', 'SENDING') AND next_attempt_at <= now()
+         AND (status = 'QUEUED' OR updated_at < now() - interval '2 minutes')
+     ) AS pending ORDER BY created_at, kind LIMIT 1`,
+  );
+  return result.rows[0]?.kind ?? null;
 }
 
 async function processOneBatch(pool: Pool): Promise<boolean> {

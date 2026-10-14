@@ -9,7 +9,12 @@ import questionRouter from './questions.js';
 import adminRouter from './admin.js';
 import dashboardRouter from './dashboard.js';
 import { processSheetsSyncCycle, startSheetsSyncWorker } from './sheets-worker.js';
-import { processRecruitmentSyncJobs, startRecruitmentSyncWorker } from './recruitment-sync-worker.js';
+import {
+  processRecruitmentSyncJobs,
+  recruitmentIntegrationConfigured,
+  recruitmentIntegrationEnabled,
+  startRecruitmentSyncWorker,
+} from './recruitment-sync-worker.js';
 import {
   hasImageSignature,
   ImgBBRejectedError,
@@ -21,6 +26,7 @@ const port = Number(process.env.PORT ?? 3000);
 const webOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
 const imgbbApiKey = process.env.IMGBB_API_KEY;
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: webOrigin, credentials: true }));
 app.use(express.json({ limit: '256kb' }));
@@ -46,6 +52,14 @@ app.get('/api/v1/cron/recruitment-sync', async (request, response) => {
   }
   if (!databasePool) {
     response.status(503).json({ error: { code: 'DATABASE_UNAVAILABLE', message: 'The worker database is unavailable.' } });
+    return;
+  }
+  if (!recruitmentIntegrationEnabled()) {
+    response.json({ data: { enabled: false, processed: 0 } });
+    return;
+  }
+  if (!recruitmentIntegrationConfigured()) {
+    response.status(503).json({ error: { code: 'RECRUITMENT_CREDENTIAL_MISSING', message: 'The Recruitment API URL and token are not configured.' } });
     return;
   }
   try {
@@ -96,7 +110,12 @@ app.get('/api/v1/ready', async (_request, response) => {
       return;
     }
     const requiredMigrations = await databasePool!.query<{
+      editorPayloadApplied: boolean;
+      userCohortApplied: boolean;
       rate_limits_applied: boolean;
+      globalSubdomainSlugsApplied: boolean;
+      roundSubdomainEligibilityApplied: boolean;
+      roundDurationLimitsApplied: boolean;
       answer_modes_applied: boolean;
       domain_roles_applied: boolean;
       round_zero_domain_scope_applied: boolean;
@@ -104,10 +123,16 @@ app.get('/api/v1/ready', async (_request, response) => {
       draft_scope_edits_applied: boolean;
       scoped_member_assignments_applied: boolean;
       round_zero_written_applied: boolean;
+      codingQuestionTypeRemoved: boolean;
       recruitment_import_applied: boolean;
       difficulty_marks_applied: boolean;
     }>(`SELECT
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '003_editor_payload') AS "editorPayloadApplied",
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '004_user_cohort') AS "userCohortApplied",
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '005_rate_limits') AS rate_limits_applied,
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '006_global_subdomain_slugs') AS "globalSubdomainSlugsApplied",
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '007_round_subdomain_eligibility') AS "roundSubdomainEligibilityApplied",
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '008_round_duration_limits') AS "roundDurationLimitsApplied",
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '009_mcq_answer_modes') AS answer_modes_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '010_domain_roles_and_catalog') AS domain_roles_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '011_round_zero_domain_scope') AS round_zero_domain_scope_applied,
@@ -115,10 +140,16 @@ app.get('/api/v1/ready', async (_request, response) => {
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '013_draft_scope_edits') AS draft_scope_edits_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '015_scoped_member_assignments') AS scoped_member_assignments_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '015_round_zero_written_questions') AS round_zero_written_applied,
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '014_remove_coding_question_type') AS "codingQuestionTypeRemoved",
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '016_recruitment_import') AS recruitment_import_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '017_difficulty_mark_mapping') AS difficulty_marks_applied`);
     if (
+      !requiredMigrations.rows[0]?.editorPayloadApplied ||
+      !requiredMigrations.rows[0]?.userCohortApplied ||
       !requiredMigrations.rows[0]?.rate_limits_applied ||
+      !requiredMigrations.rows[0]?.globalSubdomainSlugsApplied ||
+      !requiredMigrations.rows[0]?.roundSubdomainEligibilityApplied ||
+      !requiredMigrations.rows[0]?.roundDurationLimitsApplied ||
       !requiredMigrations.rows[0]?.answer_modes_applied ||
       !requiredMigrations.rows[0]?.domain_roles_applied ||
       !requiredMigrations.rows[0]?.round_zero_domain_scope_applied ||
@@ -126,6 +157,7 @@ app.get('/api/v1/ready', async (_request, response) => {
       !requiredMigrations.rows[0]?.draft_scope_edits_applied ||
       !requiredMigrations.rows[0]?.scoped_member_assignments_applied ||
       !requiredMigrations.rows[0]?.round_zero_written_applied ||
+      !requiredMigrations.rows[0]?.codingQuestionTypeRemoved ||
       !requiredMigrations.rows[0]?.recruitment_import_applied ||
       !requiredMigrations.rows[0]?.difficulty_marks_applied
     ) {

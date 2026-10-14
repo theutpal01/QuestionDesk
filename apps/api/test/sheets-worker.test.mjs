@@ -24,7 +24,7 @@ test('retries an ambiguous Sheets append by updating the existing question row i
   };
   const questionId = 'question-123';
   const revisionId = 'revision-456';
-  const row = [questionId, revisionId, 'R1', ...Array(21).fill('')];
+  const row = [questionId, revisionId, 'R1', ...Array(22).fill('')];
   const remoteRowsByTab = new Map([
     ['Round 0', [['question_id', 'revision_id']]],
     ['Round 1', [['question_id', 'revision_id']]],
@@ -50,7 +50,7 @@ test('retries an ambiguous Sheets append by updating the existing question row i
       const remoteRows = remoteRowsByTab.get(tab);
       if (!remoteRows) throw new Error(`Unexpected Google Sheets tab: ${tab}`);
       accessedTabs.add(tab);
-      if (method === 'GET' && range.includes('A1:X1'))
+      if (method === 'GET' && range.includes('A1:Y1'))
         return Response.json({ values: [['question_id', 'revision_id']] });
       if (method === 'GET') return Response.json({ values: remoteRows });
       if (method === 'POST' && range.endsWith(':append')) {
@@ -62,13 +62,13 @@ test('retries an ambiguous Sheets append by updating the existing question row i
           );
         return Response.json({
           updates: {
-            updatedRange: `'${tab}'!A${remoteRows.length}:X${remoteRows.length}`,
+            updatedRange: `'${tab}'!A${remoteRows.length}:Y${remoteRows.length}`,
           },
         });
       }
       if (method === 'PUT') {
         updateAttempts += 1;
-        const rowIndex = Number(range.match(/A(\d+):X/)?.[1]);
+        const rowIndex = Number(range.match(/A(\d+):Y/)?.[1]);
         remoteRows[rowIndex - 1] = JSON.parse(init.body).values[0];
         return Response.json({ updatedRows: 1 });
       }
@@ -112,7 +112,7 @@ test('retries an ambiguous Sheets append by updating the existing question row i
       round0QuestionId,
       round0RevisionId,
       'R0',
-      ...Array(21).fill(''),
+      ...Array(22).fill(''),
     ];
     const round0Append = await upsertRow(
       integration,

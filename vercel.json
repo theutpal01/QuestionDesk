@@ -39,11 +39,11 @@
   "crons": [
     {
       "path": "/api/v1/cron/recruitment-sync",
-      "schedule": "*/5 * * * *"
+      "schedule": "0 0 * * *"
     },
     {
       "path": "/api/v1/cron/sheets-sync",
-      "schedule": "* * * * *"
+      "schedule": "0 12 * * *"
     }
   ]
 }

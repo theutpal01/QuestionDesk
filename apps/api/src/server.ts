@@ -110,6 +110,8 @@ app.get('/api/v1/ready', async (_request, response) => {
       return;
     }
     const requiredMigrations = await databasePool!.query<{
+      coreApplied: boolean;
+      seedCatalogApplied: boolean;
       editorPayloadApplied: boolean;
       userCohortApplied: boolean;
       rate_limits_applied: boolean;
@@ -127,6 +129,8 @@ app.get('/api/v1/ready', async (_request, response) => {
       recruitment_import_applied: boolean;
       difficulty_marks_applied: boolean;
     }>(`SELECT
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '001_core') AS "coreApplied",
+      EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '002_seed_catalog') AS "seedCatalogApplied",
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '003_editor_payload') AS "editorPayloadApplied",
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '004_user_cohort') AS "userCohortApplied",
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '005_rate_limits') AS rate_limits_applied,
@@ -144,6 +148,8 @@ app.get('/api/v1/ready', async (_request, response) => {
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '016_recruitment_import') AS recruitment_import_applied,
       EXISTS (SELECT 1 FROM public.schema_migrations WHERE version = '017_difficulty_mark_mapping') AS difficulty_marks_applied`);
     if (
+      !requiredMigrations.rows[0]?.coreApplied ||
+      !requiredMigrations.rows[0]?.seedCatalogApplied ||
       !requiredMigrations.rows[0]?.editorPayloadApplied ||
       !requiredMigrations.rows[0]?.userCohortApplied ||
       !requiredMigrations.rows[0]?.rate_limits_applied ||

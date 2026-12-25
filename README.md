@@ -12,7 +12,7 @@ Image uploads use ImgBB when an authenticated allowlisted member session and `IM
 
 Every published revision needs two different reviewers: one person cannot give both the lead and the final approval, and nobody can review a revision they wrote or last edited, including administrator corrections. Plan for at least two administrators, because an administrator's own correction needs another administrator to approve it.
 
-Administrators can archive a question with a required reason. Archiving removes it from portal lists and exports while retaining immutable revisions and audit history; existing Google Sheets rows are retained as historical exports and are not deleted by the portal.
+Administrators can archive any question with a required reason, and a domain lead can archive questions within their own assigned area. Archiving removes it from portal lists and exports while retaining immutable revisions and audit history; existing Google Sheets rows are retained as historical exports and are not deleted by the portal.
 
 ## Local development
 

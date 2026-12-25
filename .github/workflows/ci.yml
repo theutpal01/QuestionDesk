@@ -46,6 +46,7 @@ jobs:
             echo "Second bootstrap unexpectedly succeeded"
             exit 1
           fi
+      - run: npm run build --workspace @gdg/shared
       - run: npm run build --workspace @gdg/api
       - run: node apps/api/scripts/smoke-ready.mjs
       - run: npm test

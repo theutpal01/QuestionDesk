@@ -9,7 +9,7 @@ concurrency:
 
 jobs:
   build-and-push:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm      # native ARM: images match the Oracle VM (aarch64)
     permissions:
       contents: read
       packages: write
@@ -26,6 +26,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/arm64
           target: api
           push: true
           tags: |
@@ -38,6 +39,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/arm64
           target: web
           push: true
           tags: |
@@ -57,6 +59,7 @@ jobs:
           username: ${{ secrets.VM_USER }}
           key: ${{ secrets.VM_SSH_KEY }}
           script: |
+            set -e
             cd ${{ secrets.VM_APP_DIR }}
             echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
             export TAG=${{ github.sha }}

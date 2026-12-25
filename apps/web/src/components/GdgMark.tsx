@@ -4,7 +4,7 @@ export function GdgMark({ compact = false }: GdgMarkProps) {
   return (
     <img
       className={compact ? 'topbar-mark' : 'brand-mark'}
-      src="/icon.png"
+      src="/icon-96.png"
       alt=""
       aria-hidden="true"
       draggable={false}

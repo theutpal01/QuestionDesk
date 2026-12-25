@@ -12,10 +12,19 @@ import {
 } from '@gdg/shared';
 import { z } from 'zod';
 import { inTransaction, query } from './db.js';
-import { allowedEmailDomains, requireAuth, type AuthContext } from './auth.js';
+import {
+  allowedEmailDomains,
+  rateLimit,
+  requireAuth,
+  type AuthContext,
+} from './auth.js';
 
 const router = Router();
 router.use(requireAuth);
+router.param('id', (_request, response, next, id) => {
+  if (z.uuid().safeParse(id).success) next();
+  else sendError(response, 404, 'QUESTION_NOT_FOUND', 'Question not found.');
+});
 
 function memberVisibleStatus(status: string): string {
   return status === 'DRAFT' || status.startsWith('CHANGES_REQUESTED_')
@@ -286,7 +295,8 @@ router.get('/', async (request, response) => {
   }
 });
 
-router.post('/', async (request, response) => {
+const limitNewQuestions = rateLimit('question-create', 60, 3600, 'user');
+router.post('/', limitNewQuestions, async (request, response) => {
   const parsed = questionDraftSchema.safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
   const draft = parsed.data;
@@ -716,6 +726,7 @@ router.post('/:id/archive', async (request, response) => {
     const archived = await inTransaction(async (client) => {
       const current = await client.query<{
         id: string;
+        author_id: string;
         status: string;
         current_revision_id: string | null;
         published_revision_id: string | null;
@@ -723,7 +734,7 @@ router.post('/:id/archive', async (request, response) => {
         domain_id: string;
         subdomain_id: string | null;
       }>(
-        `SELECT q.id, q.status, q.current_revision_id, q.published_revision_id, q.domain_id, q.subdomain_id, rd.code AS round FROM questions q JOIN rounds rd ON rd.id = q.round_id WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
+        `SELECT q.id, q.author_id, q.status, q.current_revision_id, q.published_revision_id, q.domain_id, q.subdomain_id, rd.code AS round FROM questions q JOIN rounds rd ON rd.id = q.round_id WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
         [request.params.id],
       );
       const question = current.rows[0];
@@ -747,6 +758,20 @@ router.post('/:id/archive', async (request, response) => {
           403,
           'ADMIN_REQUIRED',
           'A lead can archive questions only within their assigned domain.',
+        );
+      // Leads cannot open other people's unsubmitted work, so they cannot
+      // archive it either.
+      if (
+        !isAdmin(request.auth!) &&
+        question.author_id !== request.auth!.userId &&
+        ['DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN'].includes(
+          question.status,
+        )
+      )
+        throw new ApiFailure(
+          404,
+          'QUESTION_NOT_FOUND',
+          'Question not found or already archived.',
         );
       await client.query(
         'UPDATE questions SET deleted_at = now(), updated_at = now() WHERE id = $1',
@@ -882,7 +907,10 @@ router.get('/reviews', async (request, response) => {
        FROM questions q JOIN rounds rd ON rd.id = q.round_id JOIN question_revisions r ON r.id = q.current_revision_id
        JOIN users author ON author.id = q.author_id LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
        WHERE q.deleted_at IS NULL AND q.author_id <> $1 AND (
-         ($2::boolean AND q.status = 'PENDING_ADMIN') OR
+         ($2::boolean AND q.status = 'PENDING_ADMIN' AND r.created_by <> $1 AND NOT EXISTS (
+           SELECT 1 FROM review_actions done WHERE done.question_id = q.id AND done.revision_id = q.current_revision_id
+             AND done.stage = 'LEAD' AND done.actor_id = $1
+         )) OR
          (q.status = 'PENDING_LEAD' AND EXISTS (
            SELECT 1 FROM review_assignments x JOIN role_assignments ra
              ON ra.user_id = x.reviewer_id AND ra.role = 'DOMAIN_LEAD' AND ra.scope = x.scope
@@ -1513,12 +1541,15 @@ async function handleReview(
         author_id: string;
         status: string;
         current_revision_id: string | null;
+        current_editor_id: string | null;
         round: string;
         domain_id: string;
         subdomain_id: string | null;
       }>(
-        `SELECT q.id, q.author_id, q.status, q.current_revision_id, q.domain_id, q.subdomain_id, rd.code AS round
-         FROM questions q JOIN rounds rd ON rd.id = q.round_id WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
+        `SELECT q.id, q.author_id, q.status, q.current_revision_id, r.created_by AS current_editor_id, q.domain_id, q.subdomain_id, rd.code AS round
+         FROM questions q JOIN rounds rd ON rd.id = q.round_id
+         LEFT JOIN question_revisions r ON r.id = q.current_revision_id
+         WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
         [request.params.id],
       );
       const question = selected.rows[0];
@@ -1529,6 +1560,16 @@ async function handleReview(
           409,
           'STALE_REVIEW_REVISION',
           'This review is for an older revision. Refresh the queue.',
+        );
+
+      if (
+        question.author_id !== request.auth!.userId &&
+        question.current_editor_id === request.auth!.userId
+      )
+        throw new ApiFailure(
+          403,
+          'SELF_REVIEW_FORBIDDEN',
+          'You made the latest edit, so someone else must review it.',
         );
 
       if (stage === 'LEAD') {
@@ -1578,6 +1619,16 @@ async function handleReview(
             409,
             'REVIEW_STAGE_CLOSED',
             'This question is no longer waiting for administrator review.',
+          );
+        const ownLeadReview = await client.query(
+          `SELECT 1 FROM review_actions WHERE question_id = $1 AND revision_id = $2 AND stage = 'LEAD' AND actor_id = $3`,
+          [question.id, expectedRevisionId, request.auth!.userId],
+        );
+        if (ownLeadReview.rowCount)
+          throw new ApiFailure(
+            403,
+            'SECOND_REVIEWER_REQUIRED',
+            'You gave the lead review, so a different administrator must make the final decision.',
           );
       }
 
@@ -2097,13 +2148,15 @@ async function routeToLeadReview(
        OR split_part(u.email_normalized, '@', 2) = ANY($5::text[]))
        AND ra.role = 'DOMAIN_LEAD' AND
        (($1 = 'R0' AND ra.scope = 'R0_GENERAL' AND ra.domain_id = $2) OR ($1 = 'R1' AND ra.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = $3))
-       AND ra.user_id <> $4`,
+       AND ra.user_id <> $4
+       AND ra.user_id IS DISTINCT FROM (SELECT created_by FROM question_revisions WHERE id = $6)`,
     [
       question.round,
       question.domain_id,
       question.subdomain_id,
       question.author_id,
       allowedEmailDomains(),
+      question.current_revision_id,
     ],
   );
   await client.query(

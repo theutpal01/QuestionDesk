@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Toaster, toast } from 'sonner';
+import { useTheme } from './ThemeToggle';
 
 type ToastKind = 'success' | 'error';
 
@@ -65,7 +66,7 @@ export function useToastMessage(
     const text =
       kind === 'error'
         ? userFacingErrorMessage(message, fallback)
-        : extractToastMessage(message) ?? 'Done.';
+        : (extractToastMessage(message) ?? 'Done.');
     toast[kind](text, { duration: kind === 'error' ? 8000 : 4000 });
     clearMessage();
   }, [clearMessage, kind, message]);
@@ -83,29 +84,11 @@ export function notifySuccess(message: unknown) {
 }
 
 export function PortalToaster() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
-  );
-
-  useEffect(() => {
-    const syncTheme = (event: Event) =>
-      setTheme((event as CustomEvent<'light' | 'dark'>).detail);
-    const syncStorage = (event: StorageEvent) => {
-      if (event.key === 'gdg-theme')
-        setTheme(event.newValue === 'dark' ? 'dark' : 'light');
-    };
-    window.addEventListener('gdg-theme-change', syncTheme);
-    window.addEventListener('storage', syncStorage);
-    return () => {
-      window.removeEventListener('gdg-theme-change', syncTheme);
-      window.removeEventListener('storage', syncStorage);
-    };
-  }, []);
-
+  const { theme } = useTheme();
   return (
     <Toaster
       theme={theme}
-      position="bottom-right"
+      position="top-right"
       duration={3000}
       richColors
       closeButton

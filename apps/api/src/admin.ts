@@ -784,6 +784,12 @@ router.patch('/users/:id/status', async (request, response) => {
         'UPDATE users SET enabled = $1, updated_at = now() WHERE id = $2 RETURNING id, enabled',
         [parsed.data.enabled, request.params.id],
       );
+      // End existing sessions so enabling the account later needs a new sign-in.
+      if (!parsed.data.enabled)
+        await client.query(
+          'UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL',
+          [request.params.id],
+        );
       await audit(
         client,
         request.auth!,

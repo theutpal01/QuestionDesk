@@ -215,6 +215,12 @@ test('authenticated draft revision, scoped review, publication, and replacement 
               scope: 'R0_GENERAL',
               domainId: technical.rows[0].id,
             },
+            // Authors can only write in areas they are assigned to.
+            {
+              role: 'MEMBER',
+              scope: 'R1_SUBDOMAIN',
+              subdomainId: python.rows[0].id,
+            },
           ],
         }),
       },
@@ -302,6 +308,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         eligibleSubdomainIds: [],
         minDurationSeconds: 1,
         maxDurationSeconds: 86400,
+        difficultyMarks: { EASY: 1, MEDIUM: 2, HARD: 3 },
         openAt: null,
         closeAt: null,
         timezone: 'Asia/Kolkata',
@@ -320,6 +327,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
           eligibleSubdomainIds: [randomUUID()],
           minDurationSeconds: 1,
           maxDurationSeconds: 86400,
+          difficultyMarks: { EASY: 1, MEDIUM: 2, HARD: 3 },
           openAt: null,
           closeAt: null,
           timezone: 'Asia/Kolkata',
@@ -340,6 +348,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         eligibleSubdomainIds: [python.rows[0].id],
         minDurationSeconds: 120,
         maxDurationSeconds: 300,
+        difficultyMarks: { EASY: 1, MEDIUM: 2, HARD: 3 },
         openAt: null,
         closeAt: null,
         timezone: 'Asia/Kolkata',
@@ -365,6 +374,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
           eligibleSubdomainIds: [python.rows[0].id],
           minDurationSeconds: 301,
           maxDurationSeconds: 300,
+          difficultyMarks: { EASY: 1, MEDIUM: 2, HARD: 3 },
           openAt: null,
           closeAt: null,
           timezone: 'Asia/Kolkata',
@@ -485,17 +495,20 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       body: JSON.stringify({
         enabled: true,
         mcqAnswerModes: ['single', 'multiple'],
-        allowedTypes: ['MCQ', 'CODING', 'WRITTEN'],
+        allowedTypes: ['MCQ', 'WRITTEN'],
         eligibleSubdomainIds: [python.rows[0].id],
         minDurationSeconds: 1,
         maxDurationSeconds: 86400,
+        difficultyMarks: { EASY: 1, MEDIUM: 2, HARD: 3 },
         openAt: null,
         closeAt: new Date(Date.now() - 60_000).toISOString(),
         timezone: 'Asia/Kolkata',
       }),
     });
     assert.equal(closedR1Settings.status, 200);
-    const roundOne = await pool.query("SELECT id FROM rounds WHERE code = 'R1'");
+    const roundOne = await pool.query(
+      "SELECT id FROM rounds WHERE code = 'R1'",
+    );
     await pool.query(
       "DELETE FROM contribution_policies WHERE round_id = $1 AND scope_type = 'ROUND'",
       [roundOne.rows[0].id],
@@ -513,17 +526,12 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         domainSlug: 'technical',
         subdomainSlug: 'python',
         content: {
-          type: 'coding',
+          type: 'written',
           title: 'Closed round question',
           prompt: 'This is outside the round schedule.',
           difficulty: 'MEDIUM',
           durationSeconds: 60,
           tags: [],
-          language: 'Python',
-          constraints: '',
-          sampleInput: '',
-          sampleOutput: '',
-          referenceSolution: '',
           rubric: '',
         },
       }),
@@ -560,6 +568,20 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       correctOptionIds: [optionIds[2]],
       explanation: 'Private answer explanation',
     };
+    const outOfScopeQuestion = await requestAs(
+      outOfScopeLeadEmail,
+      '/questions',
+      {
+        method: 'POST',
+        body: JSON.stringify({ round: 'r0', domainSlug: 'technical', content }),
+      },
+    );
+    assert.equal(outOfScopeQuestion.status, 403);
+    assert.equal(
+      (await json(outOfScopeQuestion)).error.code,
+      'QUESTION_SCOPE_FORBIDDEN',
+      'Authors must not write outside their assigned areas.',
+    );
     const createdResponse = await requestAs(memberEmail, '/questions', {
       method: 'POST',
       body: JSON.stringify({ round: 'r0', domainSlug: 'technical', content }),
@@ -568,13 +590,14 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     assert.equal(createdResponse.status, 201, JSON.stringify(createdBody));
     const created = (await json(await requestAs(memberEmail, '/questions')))
       .data;
-    assert.ok(created.length > 0);
-    const questionId = created[0].id;
+    const questionId = createdBody.data.id;
+    assert.ok(created.some((item) => item.id === questionId));
     const ownDashboardResponse = await requestAs(memberEmail, '/dashboard/me');
     assert.equal(ownDashboardResponse.status, 200);
     const ownDashboard = (await json(ownDashboardResponse)).data;
-    assert.equal(ownDashboard.metrics.total, 1);
-    assert.equal(ownDashboard.metrics.drafts, 1);
+    // This question, and the draft that could not be submitted to a closed round.
+    assert.equal(ownDashboard.metrics.total, 2);
+    assert.equal(ownDashboard.metrics.drafts, 2);
     assert.ok(
       ownDashboard.recentQuestions.some((item) => item.id === questionId),
     );
@@ -663,7 +686,16 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     const submitBody = await json(submitResponse);
     assert.equal(submitResponse.status, 200, JSON.stringify(submitBody));
     const submitted = submitBody.data;
-    assert.equal(submitted.status, 'PENDING_LEAD');
+    assert.equal(
+      submitted.status,
+      'SUBMITTED',
+      'Authors are not shown which review stage their question has reached.',
+    );
+    const submittedRecord = await pool.query(
+      'SELECT status FROM questions WHERE id = $1',
+      [questionId],
+    );
+    assert.equal(submittedRecord.rows[0].status, 'PENDING_LEAD');
     const peerQuestions = await json(
       await requestAs(scopedPeerEmail, '/questions'),
     );
@@ -677,12 +709,8 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       'A scoped member should not read another member’s private answer.',
     );
     assert.equal(
-      (
-        await requestAs(
-          scopedPeerEmail,
-          `/questions/${questionId}/history`,
-        )
-      ).status,
+      (await requestAs(scopedPeerEmail, `/questions/${questionId}/history`))
+        .status,
       404,
       'A scoped member should not read another member’s revision history.',
     );
@@ -708,10 +736,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     const progress = (await json(progressResponse)).data.find(
       (policy) => policy.round === 'R0',
     );
-    assert.equal(progress?.current_count, 1);
     assert.equal(progress?.submitted_count, 1);
-    assert.equal(progress?.lead_approved_count, 0);
-    assert.equal(progress?.fully_approved_count, 0);
 
     const selfReview = await requestAs(
       memberEmail,
@@ -788,8 +813,11 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       await json(await requestAs(memberEmail, '/questions/policies/me'))
     ).data.find((policy) => policy.round === 'R0');
     assert.equal(leadProgress?.submitted_count, 1);
-    assert.equal(leadProgress?.lead_approved_count, 1);
-    assert.equal(leadProgress?.fully_approved_count, 0);
+    assert.equal(
+      'lead_approved_count' in leadProgress,
+      false,
+      'Progress must not tell authors that a lead has already approved.',
+    );
 
     const adminReview = await requestAs(
       adminEmail,
@@ -809,8 +837,6 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       await json(await requestAs(memberEmail, '/questions/policies/me'))
     ).data.find((policy) => policy.round === 'R0');
     assert.equal(approvedProgress?.submitted_count, 1);
-    assert.equal(approvedProgress?.lead_approved_count, 1);
-    assert.equal(approvedProgress?.fully_approved_count, 1);
     const adminSummaryResponse = await requestAs(
       adminEmail,
       '/admin/dashboard',
@@ -880,7 +906,33 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       (await json(renameSubdomain)).data.name,
       'Workflow Topic Renamed',
     );
-    const authorTaxonomy = await requestAs(memberEmail, '/questions/taxonomy');
+    const taxonomyBeforeRoundSetup = await requestAs(
+      adminEmail,
+      '/questions/taxonomy',
+    );
+    assert.ok(
+      !(await json(taxonomyBeforeRoundSetup)).data.some(
+        (item) => item.slug === taxonomySubdomainSlug,
+      ),
+      'A new subdomain is not offered until it is added to Round 1.',
+    );
+    const addToRoundOne = await requestAs(adminEmail, '/admin/rounds/R1', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: true,
+        mcqAnswerModes: ['single', 'multiple'],
+        allowedTypes: ['MCQ', 'WRITTEN'],
+        eligibleSubdomainIds: [python.rows[0].id, taxonomyItem.id],
+        minDurationSeconds: 1,
+        maxDurationSeconds: 86400,
+        difficultyMarks: { EASY: 1, MEDIUM: 2, HARD: 3 },
+        openAt: null,
+        closeAt: null,
+        timezone: 'Asia/Kolkata',
+      }),
+    });
+    assert.equal(addToRoundOne.status, 200);
+    const authorTaxonomy = await requestAs(adminEmail, '/questions/taxonomy');
     assert.equal(authorTaxonomy.status, 200);
     assert.ok(
       (await json(authorTaxonomy)).data.some(
@@ -888,6 +940,12 @@ test('authenticated draft revision, scoped review, publication, and replacement 
           item.slug === taxonomySubdomainSlug &&
           item.name === 'Workflow Topic Renamed',
       ),
+    );
+    const scopedTaxonomy = await requestAs(memberEmail, '/questions/taxonomy');
+    assert.deepEqual(
+      (await json(scopedTaxonomy)).data.map((item) => item.slug),
+      ['python'],
+      'Authors are only offered the subdomains they are assigned to.',
     );
     const disableSubdomain = await requestAs(
       adminEmail,
@@ -897,7 +955,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     assert.equal(disableSubdomain.status, 200);
     assert.equal((await json(disableSubdomain)).data.enabled, false);
     const disabledAuthorTaxonomy = await requestAs(
-      memberEmail,
+      adminEmail,
       '/questions/taxonomy',
     );
     assert.equal(disabledAuthorTaxonomy.status, 200);
@@ -953,8 +1011,27 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       ...savedContent,
       title: 'Replacement still under review',
     };
-    const replacementResponse = await requestAs(
+    const authorReplacement = await requestAs(
       memberEmail,
+      `/questions/${questionId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          round: 'r0',
+          domainSlug: 'technical',
+          content: replacement,
+          expectedVersion: 2,
+        }),
+      },
+    );
+    assert.equal(authorReplacement.status, 409);
+    assert.equal(
+      (await json(authorReplacement)).error.code,
+      'QUESTION_NOT_EDITABLE',
+      'Only an administrator can correct an approved question.',
+    );
+    const replacementResponse = await requestAs(
+      adminEmail,
       `/questions/${questionId}`,
       {
         method: 'PATCH',
@@ -1064,7 +1141,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     );
 
     const memberArchive = await requestAs(
-      memberEmail,
+      scopedPeerEmail,
       `/questions/${questionId}/archive`,
       {
         method: 'POST',
@@ -1133,6 +1210,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         eligibleSubdomainIds: [python.rows[0].id],
         minDurationSeconds: 120,
         maxDurationSeconds: 300,
+        difficultyMarks: { EASY: 1, MEDIUM: 2, HARD: 3 },
         openAt: null,
         closeAt: null,
         timezone: 'Asia/Kolkata',
@@ -1189,6 +1267,198 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       (await json(invalidDurationEdit)).error.code,
       'DURATION_OUT_OF_RANGE',
     );
+
+    // Two different people must approve, and nobody approves their own edit.
+    const dualEmail = `dual-${suffix}@example.test`;
+    const secondAdminEmail = `second-admin-${suffix}@example.test`;
+    const dualId = await seedUser(
+      dualEmail,
+      'Lead And Admin',
+      'DOMAIN_LEAD',
+      'R0_GENERAL',
+      technical.rows[0].id,
+    );
+    await seedUser(secondAdminEmail, 'Second Admin', 'MEMBER');
+    for (const id of [dualId, sessions.get(secondAdminEmail).userId])
+      await pool.query(
+        "INSERT INTO role_assignments (user_id, role, scope) VALUES ($1, 'ADMIN', 'NONE')",
+        [id],
+      );
+    const post = (email, path, body) =>
+      requestAs(email, path, { method: 'POST', body: JSON.stringify(body) });
+    const review = (email, id, stage, revisionId) =>
+      post(email, `/questions/${id}/${stage}-review`, {
+        expectedRevisionId: revisionId,
+        decision: 'APPROVE',
+      });
+    const expectError = async (response, status, code) => {
+      const body = await json(response);
+      assert.equal(response.status, status, JSON.stringify(body));
+      assert.equal(body.error.code, code);
+    };
+    const inQueue = async (email, id) =>
+      (await json(await requestAs(email, '/questions/reviews'))).data.some(
+        (item) => item.id === id,
+      );
+    const queueCount = async (email) =>
+      (await json(await requestAs(email, '/dashboard/me'))).data
+        .reviewQueueCount;
+    const draftBody = { round: 'r0', domainSlug: 'technical', content };
+    const shared = (
+      await json(await post(scopedPeerEmail, '/questions', draftBody))
+    ).data;
+    assert.equal(
+      (
+        await post(scopedPeerEmail, `/questions/${shared.id}/submit`, {
+          expectedVersion: 1,
+        })
+      ).status,
+      200,
+    );
+    assert.equal(
+      (await review(dualEmail, shared.id, 'lead', shared.revisionId)).status,
+      200,
+    );
+    await expectError(
+      await review(dualEmail, shared.id, 'admin', shared.revisionId),
+      403,
+      'SECOND_REVIEWER_REQUIRED',
+    );
+    assert.equal(await inQueue(dualEmail, shared.id), false);
+    assert.equal(await inQueue(secondAdminEmail, shared.id), true);
+    assert.equal(await queueCount(dualEmail), 0);
+    assert.equal(await queueCount(secondAdminEmail), 1);
+    assert.equal(
+      (await review(secondAdminEmail, shared.id, 'admin', shared.revisionId))
+        .status,
+      200,
+    );
+    const correct = async (email, expectedVersion) => {
+      const response = await requestAs(email, `/questions/${shared.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ ...draftBody, expectedVersion }),
+      });
+      const body = await json(response);
+      assert.equal(response.status, 200, JSON.stringify(body));
+      assert.equal(
+        (
+          await post(email, `/questions/${shared.id}/submit`, {
+            expectedVersion: body.data.version,
+          })
+        ).status,
+        200,
+      );
+      return body.data;
+    };
+    const correction = await correct(dualEmail, 1);
+    assert.equal(await inQueue(dualEmail, shared.id), false);
+    // An assignment made before this rule existed must not get around it.
+    await pool.query(
+      `INSERT INTO review_assignments (question_id, revision_id, stage, reviewer_id, scope)
+       VALUES ($1, $2, 'LEAD', $3, 'R0_GENERAL') ON CONFLICT DO NOTHING`,
+      [shared.id, correction.revisionId, dualId],
+    );
+    await expectError(
+      await review(dualEmail, shared.id, 'lead', correction.revisionId),
+      403,
+      'SELF_REVIEW_FORBIDDEN',
+    );
+    assert.equal(
+      (await review(leadEmail, shared.id, 'lead', correction.revisionId))
+        .status,
+      200,
+    );
+    await expectError(
+      await review(dualEmail, shared.id, 'admin', correction.revisionId),
+      403,
+      'SELF_REVIEW_FORBIDDEN',
+    );
+    assert.equal(await inQueue(dualEmail, shared.id), false);
+    assert.equal(
+      (
+        await review(
+          secondAdminEmail,
+          shared.id,
+          'admin',
+          correction.revisionId,
+        )
+      ).status,
+      200,
+    );
+
+    const privateDraft = (
+      await json(await post(scopedPeerEmail, '/questions', draftBody))
+    ).data;
+    await expectError(
+      await post(leadEmail, `/questions/${privateDraft.id}/archive`, {
+        reason: 'Leads cannot archive drafts they cannot open.',
+      }),
+      404,
+      'QUESTION_NOT_FOUND',
+    );
+    assert.equal(
+      (
+        await post(leadEmail, `/questions/${shared.id}/archive`, {
+          reason: 'Leads can still archive published questions.',
+        })
+      ).status,
+      200,
+    );
+
+    await expectError(
+      await requestAs(memberEmail, '/questions', {
+        method: 'POST',
+        body: '{bad',
+      }),
+      400,
+      'INVALID_REQUEST',
+    );
+    await expectError(
+      await post(memberEmail, '/questions', {
+        ...draftBody,
+        content: { ...content, title: 'null\u0000byte' },
+      }),
+      400,
+      'INVALID_REQUEST',
+    );
+    await expectError(
+      await requestAs(adminEmail, '/questions/bank?search=%00'),
+      400,
+      'INVALID_REQUEST',
+    );
+    await expectError(
+      await requestAs(memberEmail, '/questions/not-an-id', {
+        method: 'DELETE',
+      }),
+      404,
+      'QUESTION_NOT_FOUND',
+    );
+
+    const setEnabled = (enabled) =>
+      requestAs(
+        adminEmail,
+        `/admin/users/${sessions.get(secondLeadEmail).userId}/status`,
+        { method: 'PATCH', body: JSON.stringify({ enabled }) },
+      );
+    assert.equal((await setEnabled(false)).status, 200);
+    assert.equal((await setEnabled(true)).status, 200);
+    assert.equal(
+      (await requestAs(secondLeadEmail, '/auth/me')).status,
+      401,
+      'Disabling an account must end its sessions for good.',
+    );
+
+    const burst = [];
+    for (let batch = 0; batch < 7; batch += 1)
+      burst.push(
+        ...(await Promise.all(
+          Array.from({ length: 10 }, () =>
+            post(dualEmail, '/questions', draftBody),
+          ),
+        )),
+      );
+    assert.equal(burst.filter((item) => item.status === 201).length, 60);
+    assert.equal(burst.filter((item) => item.status === 429).length, 10);
   } finally {
     if (server.exitCode === null) {
       server.kill('SIGTERM');

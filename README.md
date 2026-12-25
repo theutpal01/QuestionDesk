@@ -10,6 +10,8 @@ The approved-bank API supports round, category, subdomain, type, difficulty, tag
 
 Image uploads use ImgBB when an authenticated allowlisted member session and `IMGBB_API_KEY` are configured. ImgBB creates public URLs, so upload only candidate-facing images and never include answer keys or reviewer material. The API exposes process liveness at `/api/v1/health` and a PostgreSQL readiness check at `/api/v1/ready`.
 
+Every published revision needs two different reviewers: one person cannot give both the lead and the final approval, and nobody can review a revision they wrote or last edited, including administrator corrections. Plan for at least two administrators, because an administrator's own correction needs another administrator to approve it.
+
 Administrators can archive a question with a required reason. Archiving removes it from portal lists and exports while retaining immutable revisions and audit history; existing Google Sheets rows are retained as historical exports and are not deleted by the portal.
 
 ## Local development

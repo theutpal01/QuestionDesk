@@ -8,6 +8,10 @@ RUN npm ci && npm run build
 FROM node:22-slim AS api
 WORKDIR /app
 ENV NODE_ENV=production
+# db:migrate shells out to the psql CLI, which node:22-slim doesn't include
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/apps/api ./apps/api

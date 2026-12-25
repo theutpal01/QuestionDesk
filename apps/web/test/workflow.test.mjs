@@ -21,18 +21,39 @@ async function load(name) {
   );
 }
 
-const [status, workflow, policy, fields, unsentDraft, unsentList, navigation] =
-  await Promise.all(
-    [
-      'status',
-      'workflow',
-      'policy',
-      'question-fields',
-      'unsent-draft',
-      'unsent-list',
-      'navigation',
-    ].map(load),
-  );
+const [
+  status,
+  workflow,
+  policy,
+  fields,
+  unsentDraft,
+  unsentList,
+  navigation,
+  overview,
+  table,
+  zoned,
+  people,
+  history,
+  each,
+  bank,
+] = await Promise.all(
+  [
+    'status',
+    'workflow',
+    'policy',
+    'question-fields',
+    'unsent-draft',
+    'unsent-list',
+    'navigation',
+    'admin-overview',
+    'table-view',
+    'zoned-time',
+    'people-filter',
+    'history',
+    'run-each',
+    'bank-filter',
+  ].map(load),
+);
 
 // Status wording and tone
 assert.equal(status.statusLabel('PENDING_LEAD'), 'Waiting for lead');
@@ -235,5 +256,192 @@ assert.equal(opens({ target: '_blank' }), null);
 assert.equal(opens({ href: '/api/v1/auth/google/start' }), null);
 assert.equal(opens({ href: 'https://example.com/' }), null);
 assert.equal(opens({ href: '#main-content' }), null);
+
+// Where a round stands, from its switch and its dates
+const roundNow = new Date('2026-12-25T12:00:00Z');
+const round = (change) =>
+  overview.roundState(
+    { enabled: true, open_at: null, close_at: null, ...change },
+    roundNow,
+  );
+assert.equal(round({}).state, 'open');
+assert.equal(round({ enabled: false }).state, 'off');
+assert.equal(round({ open_at: '2026-12-26T00:00:00Z' }).state, 'upcoming');
+assert.equal(round({ close_at: '2026-12-25T11:59:00Z' }).state, 'closed');
+assert.equal(round({ close_at: '2026-12-25T12:00:00Z' }).state, 'closed');
+assert.deepEqual(round({ close_at: '2026-12-26T00:00:00Z' }), {
+  state: 'open',
+  date: '2026-12-26T00:00:00Z',
+});
+
+// Questions by domain, largest first, with counts that may arrive as text
+assert.deepEqual(
+  overview.domainTotals([
+    { round: 'R0', domain: 'Design', count: 2 },
+    { round: 'R0', domain: 'Web', count: '3' },
+    { round: 'R1', domain: 'Web', count: 4 },
+  ]),
+  [
+    { domain: 'Web', total: 7, byRound: { R0: 3, R1: 4 } },
+    { domain: 'Design', total: 2, byRound: { R0: 2 } },
+  ],
+);
+assert.deepEqual(overview.domainTotals([]), []);
+
+// Searching, sorting and paging a table
+const rows = [
+  { name: 'Item 10', at: 3 },
+  { name: 'item 2', at: 1 },
+  { name: 'Other', at: null },
+];
+const view = (change) =>
+  table.tableView({
+    rows,
+    query: '',
+    text: (row) => row.name,
+    sort: null,
+    page: 0,
+    pageSize: 25,
+    ...change,
+  });
+const names = (change) => view(change).rows.map((row) => row.name);
+assert.deepEqual(names({ query: '  ITEM ' }), ['Item 10', 'item 2']);
+const byName = (row) => row.name;
+const byAt = (row) => row.at;
+assert.deepEqual(names({ sort: { value: byName, descending: false } }), [
+  'item 2',
+  'Item 10',
+  'Other',
+]);
+// Rows with nothing to sort by stay last in both directions
+assert.deepEqual(names({ sort: { value: byAt, descending: false } }), [
+  'item 2',
+  'Item 10',
+  'Other',
+]);
+assert.deepEqual(names({ sort: { value: byAt, descending: true } }), [
+  'Item 10',
+  'item 2',
+  'Other',
+]);
+assert.equal(rows[0].name, 'Item 10');
+// A page past the end falls back to the last one
+assert.deepEqual(names({ page: 9, pageSize: 2 }), ['Other']);
+assert.equal(view({ page: 9, pageSize: 2 }).page, 1);
+assert.equal(view({ query: 'nothing' }).pageCount, 1);
+// Every match, not only the page in view
+assert.equal(view({ pageSize: 1 }).matches.length, 3);
+
+// Dates typed in a round's own time zone, whatever the browser's is
+assert.equal(
+  zoned.zonedToIso('2026-12-25T09:30', 'Asia/Kolkata'),
+  '2026-12-25T04:00:00.000Z',
+);
+assert.equal(
+  zoned.isoToZoned('2026-12-25T04:00:00.000Z', 'Asia/Kolkata'),
+  '2026-12-25T09:30',
+);
+assert.equal(zoned.zonedToIso('', 'Asia/Kolkata'), null);
+assert.equal(zoned.isoToZoned(null, 'Asia/Kolkata'), '');
+assert.equal(zoned.isoToZoned('2026-12-25T04:00:00Z', 'Not/AZone'), '');
+assert.throws(
+  () => zoned.zonedToIso('2026-03-08T02:30', 'America/New_York'),
+  /does not exist/,
+);
+assert.ok(zoned.timeZones('Asia/Kolkata').includes('Asia/Kolkata'));
+assert.ok(zoned.timeZones('Odd/Saved').includes('Odd/Saved'));
+
+// People filters combine
+const subdomainDomain = new Map([['s1', 'd1']]);
+const person = (change) => ({
+  enabled: true,
+  cohort_key: null,
+  roles: [{ role: 'MEMBER', scope: 'NONE' }],
+  ...change,
+});
+const lead = person({
+  cohort_key: 'none',
+  roles: [{ role: 'DOMAIN_LEAD', scope: 'R1_SUBDOMAIN', subdomainId: 's1' }],
+});
+const matches = (who, change) =>
+  people.matchesPerson(
+    who,
+    { ...people.NO_PEOPLE_FILTERS, ...change },
+    subdomainDomain,
+  );
+assert.equal(matches(lead, {}), true);
+assert.equal(matches(lead, { role: 'lead', domain: 'd1' }), true);
+assert.equal(matches(lead, { role: 'lead', domain: 'd2' }), false);
+assert.equal(matches(lead, { role: 'lead', account: 'disabled' }), false);
+assert.equal(matches(person({}), { role: 'none' }), true);
+assert.equal(matches(person({}), { role: 'member' }), false);
+assert.equal(matches(lead, { role: 'none' }), false);
+// A cohort that happens to be called "none" is not the same as having none
+assert.equal(matches(lead, { cohort: people.NO_COHORT }), false);
+assert.equal(matches(person({}), { cohort: people.NO_COHORT }), true);
+assert.equal(matches(lead, { cohort: people.cohortValue('none') }), true);
+
+// History by local day, keeping the order it came in
+const localDay = (day, hour) => new Date(2026, 11, day, hour).toISOString();
+assert.deepEqual(
+  history
+    .groupByDay(
+      [
+        { id: 1, created_at: localDay(25, 9) },
+        { id: 2, created_at: localDay(25, 0) },
+        { id: 3, created_at: localDay(24, 23) },
+        { id: 4, created_at: localDay(20, 5) },
+      ],
+      new Date(2026, 11, 25, 10),
+    )
+    .map((day) => [
+      ['Today', 'Yesterday'].includes(day.label) ? day.label : 'date',
+      day.items.map((item) => item.id),
+    ]),
+  [
+    ['Today', [1, 2]],
+    ['Yesterday', [3]],
+    ['date', [4]],
+  ],
+);
+
+// One failure does not stop the rest, and says who it was
+const tried = [];
+assert.deepEqual(
+  await each.runEach(['a', 'b', 'c'], async (item) => {
+    tried.push(item);
+    if (item === 'b') throw new Error('No');
+  }),
+  { done: 2, failed: [{ item: 'b', message: 'No' }] },
+);
+assert.deepEqual(tried, ['a', 'b', 'c']);
+
+// Question list filters
+{
+  const { matchesQuestion, NO_LIST_FILTERS } = bank;
+  const item = {
+    title: 'Closures',
+    round: 'R0',
+    type: 'MCQ',
+    domain_id: 'd1',
+    domain_name: 'Web',
+    subdomain: null,
+    status: 'CHANGES_REQUESTED_LEAD',
+  };
+  const fits = (filters) =>
+    matchesQuestion(item, { ...NO_LIST_FILTERS, ...filters });
+  assert.ok(fits({}));
+  assert.ok(fits({ search: ' closure ', domain: 'd1', round: 'R0' }));
+  assert.ok(fits({ status: 'CHANGES_REQUESTED' }));
+  assert.ok(!fits({ search: 'closures', round: 'R1' }));
+  assert.ok(!fits({ domain: 'd2' }));
+  // A question with no status is not swept into a status filter.
+  assert.ok(
+    !matchesQuestion(
+      { ...item, status: undefined },
+      { ...NO_LIST_FILTERS, status: 'DRAFT' },
+    ),
+  );
+}
 
 console.log('Web workflow helpers passed.');

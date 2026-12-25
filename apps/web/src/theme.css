@@ -1,0 +1,81 @@
+/*
+ * Tailwind and shadcn/ui. The colours come from the tokens in styles.css, so
+ * light and dark stay in one place.
+ */
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme inline {
+  --font-sans: 'Roboto', Arial, sans-serif;
+  --font-mono: var(--mono);
+  --text-xs: 0.8125rem;
+  /* The sidebar becomes a menu, and tables become blocks, below this width. */
+  --breakpoint-md: 57.5625rem;
+
+  --radius-sm: 6px;
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius);
+  --radius-xl: 14px;
+
+  --color-background: var(--canvas);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--blue);
+  --color-primary-strong: var(--blue-strong);
+  --color-primary-soft: var(--blue-soft);
+  --color-primary-foreground: var(--on-blue);
+  --color-secondary: var(--sunken);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--sunken);
+  --color-muted-foreground: var(--muted);
+  --color-accent: var(--sunken);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--danger-ink);
+  --color-destructive-soft: var(--danger-surface);
+  --color-destructive-foreground: var(--danger-surface);
+  --color-success: var(--success-ink);
+  --color-success-soft: var(--success-surface);
+  --color-warning: var(--warning-ink);
+  --color-warning-soft: var(--warning-surface);
+  --color-border: var(--line);
+  --color-input: var(--line-strong);
+  --color-ring: var(--blue);
+
+  --color-sidebar: var(--surface);
+  --color-sidebar-foreground: var(--ink-soft);
+  --color-sidebar-accent: var(--sunken);
+  --color-sidebar-accent-foreground: var(--ink);
+  --color-sidebar-border: var(--line);
+  --color-sidebar-ring: var(--blue);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--line);
+  }
+  /* Keep the browser's own treatment of links and inline pictures. */
+  a {
+    text-decoration: revert;
+  }
+  svg,
+  img {
+    display: revert;
+    vertical-align: revert;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
+  }
+}

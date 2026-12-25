@@ -7,10 +7,12 @@ import {
   useState,
 } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ButtonLink } from './components/Button';
 import { PortalLoading } from './components/PortalLayout';
 import { ConfirmDialogHost } from './components/ConfirmDialog';
 import { PortalToaster } from './components/ToastNotifications';
 import { listenForNavigation } from './lib/navigation';
+import './theme.css';
 import './styles.css';
 
 const loadAuthoring = () => import('./pages/AuthoringPage');
@@ -66,9 +68,9 @@ function Page({ path }: { path: string }) {
     <main className="portal-loading">
       <h1>Page not found</h1>
       <p>Check the link, or go back to your workspace.</p>
-      <a className="submit-button" href="/dashboard">
+      <ButtonLink variant="primary" href="/dashboard">
         Go to my workspace
-      </a>
+      </ButtonLink>
     </main>
   );
 }

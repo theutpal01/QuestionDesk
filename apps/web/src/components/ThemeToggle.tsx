@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
+import { IconButton } from './IconButton';
 
 type Theme = 'light' | 'dark';
 
@@ -25,7 +26,8 @@ function reflectTheme(theme: Theme) {
     ?.setAttribute('content', theme === 'dark' ? '#15181d' : '#f6f7f9');
 }
 
-export function ThemeToggle() {
+/** The theme in use, kept in step across the page and other open tabs. */
+export function useTheme() {
   const [theme, setTheme] = useState<Theme>(() =>
     document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
   );
@@ -46,21 +48,22 @@ export function ThemeToggle() {
       window.removeEventListener('storage', syncStorage);
     };
   }, []);
-  const next = theme === 'dark' ? 'light' : 'dark';
+  const next: Theme = theme === 'dark' ? 'light' : 'dark';
+  return {
+    theme,
+    next,
+    toggle: () => {
+      applyTheme(next);
+      setTheme(next);
+    },
+  };
+}
+
+export function ThemeToggle() {
+  const { theme, next, toggle } = useTheme();
   return (
-    <button
-      className="theme-toggle"
-      type="button"
-      onClick={() => {
-        applyTheme(next);
-        setTheme(next);
-      }}
-      aria-label={`Switch to ${next} theme`}
-    >
-      {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-      <span className="rail-label">
-        {theme === 'dark' ? 'Light' : 'Dark'} mode
-      </span>
-    </button>
+    <IconButton label={`Switch to ${next} theme`} onClick={toggle}>
+      {theme === 'dark' ? <Sun /> : <Moon />}
+    </IconButton>
   );
 }

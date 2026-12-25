@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -12,25 +13,48 @@ import {
   Layers3,
   LogOut,
   Menu,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   Settings2,
   ShieldCheck,
+  Sun,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { GdgMark } from './GdgMark';
 import { confirmAction } from './ConfirmDialog';
-import { ThemeToggle } from './ThemeToggle';
+import { ThemeToggle, useTheme } from './ThemeToggle';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import { Kbd } from '@/components/ui/kbd';
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarSeparator,
+  useSidebar,
+} from '@/components/ui/sidebar';
 import { notifyError } from './ToastNotifications';
 import { hasNavigated } from '../lib/navigation';
 import { cachedSession, loadSession, type PortalSession } from '../lib/session';
 import { loadWorkCounts, useWorkCounts } from '../lib/work-counts';
 import { clearUnsent, countUnsent } from '../lib/unsent-list';
+import { Button, ButtonLink } from './Button';
 
 // Most visits are already signed in, so the sign-in page loads on demand.
 const SignIn = lazy(async () => ({
   default: (await import('./SignIn')).SignIn,
+}));
+
+const QuickJump = lazy(async () => ({
+  default: (await import('./QuickJump')).QuickJump,
 }));
 
 const ROLE_NAMES: Record<string, string> = {
@@ -90,102 +114,215 @@ export function usePortalSession() {
   return { session, loading, message };
 }
 
-const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘B' : 'Ctrl+B';
+const isApple = /Mac|iPhone|iPad/.test(navigator.platform);
+const SHORTCUT = isApple ? '⌘B' : 'Ctrl+B';
+const JUMP_SHORTCUT = isApple ? '⌘K' : 'Ctrl+K';
 const SIDEBAR_KEY = 'gdg-sidebar';
 
 /**
  * Follows the person's own choice. Until they make one, smaller laptops start
  * with the narrow sidebar so Write and Review keep their width.
  */
-function useSidebarCollapse() {
-  const [collapsed, setCollapsed] = useState(() => {
+function useSidebarChoice() {
+  const [open, setOpen] = useState(() => {
     const narrow = window.matchMedia('(max-width: 1180px)').matches;
     try {
       const chosen = window.localStorage.getItem(SIDEBAR_KEY);
-      if (chosen) return chosen === 'collapsed';
+      if (chosen) return chosen !== 'collapsed';
       // Keep a choice made before this setting was renamed.
-      return (
+      return !(
         narrow ||
         window.localStorage.getItem('gdg-sidebar-collapsed') === 'true'
       );
     } catch {
-      return narrow;
+      return !narrow;
     }
   });
-
-  function toggle() {
-    const next = !collapsed;
-    setCollapsed(next);
+  const choose = useCallback((next: boolean) => {
+    setOpen(next);
     try {
-      window.localStorage.setItem(SIDEBAR_KEY, next ? 'collapsed' : 'open');
+      window.localStorage.setItem(SIDEBAR_KEY, next ? 'open' : 'collapsed');
     } catch {
       // The choice still applies until the page changes.
     }
-  }
-
-  const toggleRef = useRef(toggle);
-  toggleRef.current = toggle;
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key.toLowerCase() !== 'b' ||
-        !(event.ctrlKey || event.metaKey) ||
-        event.shiftKey ||
-        event.altKey ||
-        // Below this width the sidebar is a menu, not a column.
-        window.matchMedia('(max-width: 920px)').matches
-      )
-        return;
-      event.preventDefault();
-      toggleRef.current();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-
-  return { collapsed, toggle };
+  return [open, choose] as const;
 }
 
-function useMobileSidebar() {
-  const [open, setOpen] = useState(false);
+type SectionId = 'dashboard' | 'write' | 'review' | 'bank' | 'admin';
+type NavLink = {
+  id: SectionId;
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  count?: number;
+  countLabel?: string;
+};
 
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const close = () => {
-    setOpen(false);
-    // The page is inert until it re-renders, so wait before moving focus back.
-    window.setTimeout(() => toggleRef.current?.focus());
-  };
+function PortalSidebar({
+  session,
+  active,
+  links,
+  signingOut,
+  onSignOut,
+  onSearch,
+}: {
+  session: PortalSession;
+  active: SectionId;
+  links: NavLink[];
+  signingOut: boolean;
+  onSignOut: () => void;
+  onSearch: () => void;
+}) {
+  const { open, isMobile, setOpenMobile, toggleSidebar } = useSidebar();
+  const { theme, toggle: toggleTheme } = useTheme();
+  const hideMenu = () => setOpenMobile(false);
+  const toggleLabel = isMobile
+    ? 'Close menu'
+    : open
+      ? 'Collapse sidebar'
+      : 'Expand sidebar';
+  const themeLabel = `${theme === 'dark' ? 'Light' : 'Dark'} mode`;
 
-  useEffect(() => {
-    if (!open) return;
-    document
-      .querySelector<HTMLElement>('#main-sidebar .main-nav a')
-      ?.focus({ preventScroll: true });
+  return (
+    <Sidebar collapsible="icon" className="sidebar">
+      <SidebarHeader className="flex-row items-center justify-between p-3 group-data-[collapsible=icon]:flex-col">
+        <a className="brand" href="/dashboard" onClick={hideMenu}>
+          <GdgMark />
+          <span className="brand-copy group-data-[collapsible=icon]:sr-only">
+            <strong>QuestionDesk</strong>
+            <small>GDG Recruitment</small>
+          </span>
+        </a>
+        <Button
+          variant="quiet"
+          size="icon"
+          aria-label={toggleLabel}
+          title={isMobile ? undefined : `${toggleLabel} (${SHORTCUT})`}
+          onClick={toggleSidebar}
+        >
+          {isMobile ? <X /> : open ? <PanelLeftClose /> : <PanelLeftOpen />}
+        </Button>
+      </SidebarHeader>
 
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-    };
-    // The sidebar is always visible on wide screens, so the menu must not stay
-    // open behind it after a rotation or resize.
-    const wide = window.matchMedia('(min-width: 921px)');
-    const closeWhenWide = () => setOpen(false);
+      <SidebarContent>
+        <nav className="main-nav px-3 py-1" aria-label="Platform sections">
+          <SidebarMenu>
+            {!isMobile && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip={`Search (${JUMP_SHORTCUT})`}
+                  aria-haspopup="dialog"
+                  onClick={onSearch}
+                >
+                  <Search aria-hidden="true" />
+                  <span className="group-data-[collapsible=icon]:sr-only">
+                    Search
+                  </span>
+                  <Kbd className="ml-auto group-data-[collapsible=icon]:hidden">
+                    {JUMP_SHORTCUT}
+                  </Kbd>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+            <SidebarMenuItem className="mb-3">
+              <SidebarMenuButton
+                asChild
+                variant="outline"
+                isActive={active === 'write'}
+                tooltip="Write a question"
+              >
+                <a
+                  href="/questions/new"
+                  aria-current={active === 'write' ? 'page' : undefined}
+                  onClick={hideMenu}
+                >
+                  <FilePlus2
+                    className="text-primary-strong"
+                    aria-hidden="true"
+                  />
+                  <span className="group-data-[collapsible=icon]:sr-only">
+                    Write a question
+                  </span>
+                </a>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            {links.map(
+              ({ id, href, label, icon: Icon, count = 0, countLabel }) => (
+                <SidebarMenuItem key={id}>
+                  <SidebarMenuButton
+                    asChild
+                    isActive={active === id}
+                    tooltip={
+                      count > 0 ? `${label}: ${count} ${countLabel}` : label
+                    }
+                  >
+                    <a
+                      href={href}
+                      aria-current={active === id ? 'page' : undefined}
+                      onClick={hideMenu}
+                    >
+                      <Icon aria-hidden="true" />
+                      <span className="group-data-[collapsible=icon]:sr-only">
+                        {label}
+                      </span>
+                      {count > 0 && (
+                        <span className="nav-count">
+                          {count > 99 ? '99+' : count}
+                          <span className="sr-only"> {countLabel}</span>
+                        </span>
+                      )}
+                    </a>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ),
+            )}
+          </SidebarMenu>
+        </nav>
+      </SidebarContent>
 
-    window.addEventListener('keydown', closeOnEscape);
-    wide.addEventListener('change', closeWhenWide);
-    return () => {
-      window.removeEventListener('keydown', closeOnEscape);
-      wide.removeEventListener('change', closeWhenWide);
-    };
-  }, [open]);
-
-  return {
-    open,
-    toggleRef,
-    close,
-    /** Closes without moving focus, for links that open another page. */
-    hide: () => setOpen(false),
-    show: () => setOpen(true),
-  };
+      <SidebarFooter className="p-3">
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton tooltip={themeLabel} onClick={toggleTheme}>
+              {theme === 'dark' ? <Sun /> : <Moon />}
+              <span className="group-data-[collapsible=icon]:sr-only">
+                {themeLabel}
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              tooltip="Sign out"
+              disabled={signingOut}
+              aria-busy={signingOut}
+              onClick={onSignOut}
+            >
+              <LogOut />
+              <span className="group-data-[collapsible=icon]:sr-only">
+                {signingOut ? 'Signing out…' : 'Sign out'}
+              </span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+        <SidebarSeparator className="mx-0" />
+        <div
+          className="flex items-center gap-2.5 px-1.5 pt-1 group-data-[collapsible=icon]:justify-center"
+          title={`${session.user.displayName}, ${session.user.email}`}
+        >
+          <Avatar>
+            <AvatarFallback aria-hidden="true">
+              {session.user.displayName.slice(0, 1).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <span className="user-copy group-data-[collapsible=icon]:sr-only">
+            <strong>{session.user.displayName}</strong>
+            <ProfileRoleBadge roles={session.roles} />
+          </span>
+        </div>
+      </SidebarFooter>
+    </Sidebar>
+  );
 }
 
 export function PortalLayout({
@@ -195,14 +332,33 @@ export function PortalLayout({
   title,
 }: {
   session: PortalSession;
-  active: 'dashboard' | 'write' | 'review' | 'bank' | 'admin';
+  active: SectionId;
   title: string;
   children: ReactNode;
 }) {
   const [signingOut, setSigningOut] = useState(false);
-  const sidebar = useSidebarCollapse();
-  const mobileSidebar = useMobileSidebar();
+  const [sidebarOpen, setSidebarOpen] = useSidebarChoice();
   const mainRef = useRef<HTMLElement>(null);
+  // Null until first used, so its code loads only when someone searches.
+  const [searching, setSearching] = useState<boolean | null>(null);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key.toLowerCase() !== 'k' ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      event.preventDefault();
+      // An open form or question comes first.
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+        return;
+      setSearching(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   useEffect(() => {
     document.title = `${title} | QuestionDesk`;
   }, [title]);
@@ -224,14 +380,7 @@ export function PortalLayout({
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [active]);
-  const links: Array<{
-    id: typeof active;
-    href: string;
-    label: string;
-    icon: LucideIcon;
-    count?: number;
-    countLabel?: string;
-  }> = [
+  const links: NavLink[] = [
     {
       id: 'dashboard',
       href: '/dashboard',
@@ -303,150 +452,77 @@ export function PortalLayout({
     }
   }
 
-  const shellClassName = [
-    'app-shell',
-    sidebar.collapsed ? 'sidebar-collapsed' : '',
-    mobileSidebar.open ? 'mobile-nav-open' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
   return (
-    <div className={shellClassName}>
+    <SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen}>
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
-      {mobileSidebar.open && (
-        <button
-          className="mobile-nav-backdrop"
-          type="button"
-          aria-label="Close navigation menu"
-          onClick={mobileSidebar.close}
-        />
+      <PortalSidebar
+        session={session}
+        active={active}
+        links={links}
+        signingOut={signingOut}
+        onSignOut={() => void signOut()}
+        onSearch={() => setSearching(true)}
+      />
+      {searching !== null && (
+        <Suspense fallback={null}>
+          <QuickJump
+            open={searching}
+            onOpenChange={setSearching}
+            isAdmin={isAdmin}
+            pages={[
+              {
+                href: '/questions/new',
+                label: 'Write a question',
+                icon: FilePlus2,
+              },
+              ...links.map(({ href, label, icon }) => ({ href, label, icon })),
+            ]}
+          />
+        </Suspense>
       )}
-
-      <aside id="main-sidebar" className="sidebar">
-        <div className="sidebar-header">
-          <a className="brand" href="/dashboard" onClick={mobileSidebar.hide}>
-            <GdgMark />
-            <span className="rail-label brand-copy">
-              <strong>QuestionDesk</strong>
-              <small>GDG Recruitment</small>
-            </span>
-          </a>
-          <button
-            className="icon-button sidebar-collapse"
-            type="button"
-            aria-label={
-              sidebar.collapsed ? 'Expand sidebar' : 'Collapse sidebar'
-            }
-            title={`${sidebar.collapsed ? 'Expand' : 'Collapse'} sidebar (${SHORTCUT})`}
-            aria-controls="main-sidebar"
-            aria-expanded={!sidebar.collapsed}
-            onClick={sidebar.toggle}
-          >
-            {sidebar.collapsed ? (
-              <PanelLeftOpen size={19} />
-            ) : (
-              <PanelLeftClose size={19} />
-            )}
-          </button>
-          <button
-            className="icon-button sidebar-close"
-            type="button"
-            aria-label="Close menu"
-            onClick={mobileSidebar.close}
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        <nav className="main-nav" aria-label="Platform sections">
-          <a
-            className={`nav-write ${active === 'write' ? 'nav-active' : ''}`}
-            aria-current={active === 'write' ? 'page' : undefined}
-            href="/questions/new"
-            onClick={mobileSidebar.hide}
-          >
-            <FilePlus2 size={19} aria-hidden="true" />
-            <span className="rail-label">Write a question</span>
-          </a>
-          {links.map(
-            ({ id, href, label, icon: Icon, count = 0, countLabel }) => (
-              <a
-                key={id}
-                className={active === id ? 'nav-active' : undefined}
-                aria-current={active === id ? 'page' : undefined}
-                href={href}
-                onClick={mobileSidebar.hide}
-              >
-                <Icon size={19} aria-hidden="true" />
-                <span className="rail-label">{label}</span>
-                {count > 0 && (
-                  <span className="nav-count">
-                    {count > 99 ? '99+' : count}
-                    <span className="sr-only"> {countLabel}</span>
-                  </span>
-                )}
-              </a>
-            ),
-          )}
-        </nav>
-
-        <div className="sidebar-bottom">
-          <div className="user-chip">
-            <span className="avatar" aria-hidden="true">
-              {session.user.displayName.slice(0, 1).toUpperCase()}
-            </span>
-            <span className="rail-label user-copy" title={session.user.email}>
-              <strong>{session.user.displayName}</strong>
-              <ProfileRoleBadge roles={session.roles} />
-            </span>
-          </div>
-          <div className="sidebar-tools">
-            <ThemeToggle />
-            <button
-              className="sign-out-button"
-              type="button"
-              disabled={signingOut}
-              aria-busy={signingOut}
-              onClick={() => void signOut()}
-            >
-              <LogOut size={18} aria-hidden="true" />
-              <span className="rail-label">
-                {signingOut ? 'Signing out…' : 'Sign out'}
-              </span>
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      <main
-        className="main-area"
+      <SidebarInset
+        className="main-area min-w-0"
         id="main-content"
         ref={mainRef}
         tabIndex={-1}
-        inert={mobileSidebar.open}
       >
         <header className="topbar">
-          <button
-            ref={mobileSidebar.toggleRef}
-            className="mobile-menu-toggle"
-            type="button"
-            aria-label="Open navigation menu"
-            aria-controls="main-sidebar"
-            aria-expanded={mobileSidebar.open}
-            onClick={mobileSidebar.show}
-          >
-            <Menu size={21} />
-          </button>
+          <MenuButton />
           <GdgMark compact />
           <strong>{title}</strong>
+          <Button
+            variant="quiet"
+            size="icon"
+            aria-label="Search or jump to"
+            aria-haspopup="dialog"
+            onClick={() => setSearching(true)}
+          >
+            <Search className="size-5" />
+          </Button>
           <ThemeToggle />
         </header>
         {children}
-      </main>
-    </div>
+      </SidebarInset>
+    </SidebarProvider>
+  );
+}
+
+function MenuButton() {
+  const { openMobile, setOpenMobile } = useSidebar();
+  return (
+    <Button
+      variant="quiet"
+      size="icon"
+      className="text-foreground"
+      data-slot="sidebar-trigger"
+      aria-label="Open navigation menu"
+      aria-expanded={openMobile}
+      onClick={() => setOpenMobile(true)}
+    >
+      <Menu className="size-5" />
+    </Button>
   );
 }
 
@@ -478,9 +554,9 @@ export function NoAccess({ message }: { message: string }) {
       <GdgMark />
       <h1>You can’t open this page</h1>
       <p>{message}</p>
-      <a className="submit-button" href="/dashboard">
+      <ButtonLink variant="primary" href="/dashboard">
         Go to my workspace
-      </a>
+      </ButtonLink>
     </main>
   );
 }

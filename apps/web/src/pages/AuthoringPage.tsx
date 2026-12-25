@@ -20,7 +20,6 @@ import {
 } from '@gdg/shared';
 import { confirmAction } from '../components/ConfirmDialog';
 import { FieldError } from '../components/Feedback';
-import { Button } from '../components/Button';
 import { CandidatePreview } from '../components/CandidatePreview';
 import { PortalLayout, PortalLoading } from '../components/PortalLayout';
 import { StatusChip } from '../components/StatusChip';
@@ -55,6 +54,17 @@ import {
   type UnsentFields,
 } from '../lib/unsent-draft';
 import { newQuestionHref, readPlacement } from '../lib/workflow';
+import { Input } from '@/components/ui/input';
+import { FormField } from '../components/FormField';
+import { Button as UiButton } from '@/components/ui/button';
+import { Button, ButtonLink } from '../components/Button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Toggle } from '@/components/ui/toggle';
+import { Choice } from '../components/Choice';
+import { IconButton } from '../components/IconButton';
+import { Textarea } from '@/components/ui/textarea';
+import { DisclosureTrigger } from '../components/Disclosure';
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 
 type Option = { id: string; text: string; image?: UploadedImage | undefined };
 type EditableQuestionType = 'mcq' | 'coding' | 'written';
@@ -80,6 +90,9 @@ function actionErrorMessage(error: unknown, fallback: string) {
     fallback,
   );
 }
+
+const named = (...names: string[]) =>
+  names.map((name) => ({ value: name, label: name }));
 
 function createBlankOptions(): Option[] {
   return Array.from({ length: 4 }, () => ({
@@ -118,6 +131,7 @@ type QuestionHistory = {
 
 function ImageUploadField({
   label,
+  iconOnly = false,
   altTextId,
   image,
   uploadState,
@@ -126,6 +140,7 @@ function ImageUploadField({
   onRemove,
 }: {
   label: string;
+  iconOnly?: boolean;
   altTextId?: string;
   image: UploadedImage | undefined;
   uploadState: UploadState | undefined;
@@ -133,24 +148,40 @@ function ImageUploadField({
   onAltTextChange: (altText: string) => void;
   onRemove: () => void;
 }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const uploading = uploadState?.status === 'uploading';
+  const pick = () => fileRef.current?.click();
   return (
     <div className="image-upload-field">
-      <label className="upload-image-button" title={label}>
-        <ImagePlus size={17} aria-hidden="true" />
-        <span>{image ? 'Replace image' : 'Add image'}</span>
-        <input
-          className="sr-only"
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
+      {iconOnly ? (
+        <IconButton label={label} disabled={uploading} onClick={pick}>
+          <ImagePlus aria-hidden="true" />
+        </IconButton>
+      ) : (
+        <Button
+          size="compact"
+          className="border-dashed"
           aria-label={label}
-          disabled={uploadState?.status === 'uploading'}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            if (file) onUpload(file);
-            event.currentTarget.value = '';
-          }}
-        />
-      </label>
+          disabled={uploading}
+          onClick={pick}
+        >
+          <ImagePlus size={17} aria-hidden="true" />
+          {image ? 'Replace image' : 'Add image'}
+        </Button>
+      )}
+      <input
+        ref={fileRef}
+        hidden
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        aria-label={label}
+        disabled={uploading}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          if (file) onUpload(file);
+          event.currentTarget.value = '';
+        }}
+      />
       {uploadState?.status === 'uploading' && (
         <p className="upload-status" role="status">
           Uploading {uploadState.progress}%
@@ -169,25 +200,19 @@ function ImageUploadField({
             loading="lazy"
             referrerPolicy="no-referrer"
           />
-          <label className="field">
+          <FormField>
             <span>Image description</span>
-            <input
+            <Input
               id={altTextId}
               value={image.altText}
               maxLength={250}
               onChange={(event) => onAltTextChange(event.target.value)}
               placeholder="Describe the image for screen readers"
             />
-          </label>
-          <button
-            className="icon-button"
-            type="button"
-            aria-label="Remove image"
-            title="Remove image"
-            onClick={onRemove}
-          >
+          </FormField>
+          <IconButton label="Remove image" onClick={onRemove}>
             <X size={17} />
-          </button>
+          </IconButton>
         </div>
       )}
     </div>
@@ -1429,6 +1454,27 @@ export function AuthoringPage() {
   const actionsDisabled =
     roundUnavailableForNewQuestion || busy || hasUploadingImage;
   const showCode = codeOpen || Boolean(codeBlock);
+  const locked = questionReadOnly || roundUnavailableForNewQuestion;
+  // A saved question can have a type its round no longer takes.
+  const typeOptions = (
+    [
+      ['mcq', 'Multiple choice'],
+      ['written', 'Written response'],
+    ] as const
+  ).flatMap(([value, label]) => {
+    if (allowedQuestionTypes[round].includes(value.toUpperCase()))
+      return [{ value, label, disabled: false }];
+    return type === value
+      ? [{ value, label: `${label} (not in this round)`, disabled: true }]
+      : [];
+  });
+  const typeChoices =
+    type === 'coding'
+      ? [
+          ...typeOptions,
+          { value: type, label: 'Coding (existing question)', disabled: true },
+        ]
+      : typeOptions;
 
   return (
     <PortalLayout session={auth} active="write" title="Write a question">
@@ -1460,41 +1506,45 @@ export function AuthoringPage() {
         </div>
 
         {restoredAt && isDirty && !questionReadOnly && (
-          <div className="portal-notice info notice-row" role="status">
-            <span>
-              {questionId
-                ? 'Your unsaved edits from '
-                : 'Picking up your unfinished question from '}
-              {new Date(restoredAt).toLocaleString(undefined, {
-                dateStyle: 'medium',
-                timeStyle: 'short',
-              })}
-              {questionId ? ' are back.' : '.'}
-            </span>
-            <Button
-              variant="secondary"
-              size="compact"
-              disabled={saveState === 'saving' || saveState === 'submitting'}
-              onClick={() => void discardUnsent()}
-            >
-              {questionId ? 'Discard edits' : 'Start a new one'}
-            </Button>
-          </div>
+          <Alert variant="info" className="mb-4" role="status">
+            <AlertDescription className="notice-row">
+              <span>
+                {questionId
+                  ? 'Your unsaved edits from '
+                  : 'Picking up your unfinished question from '}
+                {new Date(restoredAt).toLocaleString(undefined, {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })}
+                {questionId ? ' are back.' : '.'}
+              </span>
+              <Button
+                variant="secondary"
+                size="compact"
+                disabled={saveState === 'saving' || saveState === 'submitting'}
+                onClick={() => void discardUnsent()}
+              >
+                {questionId ? 'Discard edits' : 'Start a new one'}
+              </Button>
+            </AlertDescription>
+          </Alert>
         )}
         {olderEdits && !questionReadOnly && (
-          <div className="portal-notice warning notice-row" role="status">
-            <span>
-              This question changed after you last edited it here. Your unsaved
-              edits are still on this device.
-            </span>
-            <Button
-              variant="secondary"
-              size="compact"
-              onClick={() => applyUnsent(olderEdits)}
-            >
-              Use my edits
-            </Button>
-          </div>
+          <Alert variant="warning" className="mb-4" role="status">
+            <AlertDescription className="notice-row">
+              <span>
+                This question changed after you last edited it here. Your
+                unsaved edits are still on this device.
+              </span>
+              <Button
+                variant="secondary"
+                size="compact"
+                onClick={() => applyUnsent(olderEdits)}
+              >
+                Use my edits
+              </Button>
+            </AlertDescription>
+          </Alert>
         )}
         {requestedChanges && (
           <section className="requested-changes" aria-label="Requested changes">
@@ -1507,36 +1557,44 @@ export function AuthoringPage() {
           </section>
         )}
         {adminCorrectionDraft && !questionReadOnly && (
-          <p className="portal-notice info" role="status">
-            This correction goes through review. The approved version stays
-            published until then.
-          </p>
+          <Alert variant="info" className="mb-4" role="status">
+            <AlertDescription>
+              This correction goes through review. The approved version stays
+              published until then.
+            </AlertDescription>
+          </Alert>
         )}
         {questionReadOnly && (
-          <p className="portal-notice info" role="status">
-            {questionStatus?.startsWith('REJECTED')
-              ? 'This question was rejected, so it can no longer be edited.'
-              : questionStatus === 'APPROVED'
-                ? 'This question is approved, so it can no longer be edited.'
-                : 'This question is with reviewers. You can edit it if they ask for changes.'}
-          </p>
+          <Alert variant="info" className="mb-4" role="status">
+            <AlertDescription>
+              {questionStatus?.startsWith('REJECTED')
+                ? 'This question was rejected, so it can no longer be edited.'
+                : questionStatus === 'APPROVED'
+                  ? 'This question is approved, so it can no longer be edited.'
+                  : 'This question is with reviewers. You can edit it if they ask for changes.'}
+            </AlertDescription>
+          </Alert>
         )}
         {Object.values(setupWarnings).some(Boolean) && (
-          <div className="portal-notice warning" role="status">
-            <ul>
-              {Object.values(setupWarnings)
-                .filter(Boolean)
-                .map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-            </ul>
-          </div>
+          <Alert variant="warning" className="mb-4" role="status">
+            <AlertDescription>
+              <ul>
+                {Object.values(setupWarnings)
+                  .filter(Boolean)
+                  .map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
         )}
         {noEnabledRounds && (
-          <div className="portal-notice warning" role="alert">
-            No rounds are open for new questions. Ask an administrator to turn
-            one on.
-          </div>
+          <Alert variant="warning" className="mb-4" role="alert">
+            <AlertDescription>
+              No rounds are open for new questions. Ask an administrator to turn
+              one on.
+            </AlertDescription>
+          </Alert>
         )}
 
         <div
@@ -1544,20 +1602,18 @@ export function AuthoringPage() {
           role="group"
           aria-label="View"
         >
-          <button
-            type="button"
-            aria-pressed={mobileTab === 'edit'}
-            onClick={() => setMobileTab('edit')}
+          <Toggle
+            pressed={mobileTab === 'edit'}
+            onPressedChange={() => setMobileTab('edit')}
           >
             <PencilLine size={17} /> Edit
-          </button>
-          <button
-            type="button"
-            aria-pressed={mobileTab === 'preview'}
-            onClick={() => setMobileTab('preview')}
+          </Toggle>
+          <Toggle
+            pressed={mobileTab === 'preview'}
+            onPressedChange={() => setMobileTab('preview')}
           >
             <Eye size={17} /> Candidate view
-          </button>
+          </Toggle>
         </div>
 
         <div className={`workbench${previewExpanded ? ' preview-full' : ''}`}>
@@ -1572,24 +1628,24 @@ export function AuthoringPage() {
                 markDraftEdited();
             }}
           >
-            <fieldset
-              className="question-editor-fields"
-              disabled={questionReadOnly || roundUnavailableForNewQuestion}
-            >
+            <fieldset className="question-editor-fields" disabled={locked}>
               <section
                 className="form-section"
                 aria-labelledby="placement-title"
               >
                 <h2 id="placement-title">Placement</h2>
                 <div className="field-grid">
-                  <label className="field">
+                  <FormField>
                     <span>Round</span>
-                    <select
+                    <Choice
                       id="question-round"
-                      disabled={!scopeEditable || !questionSettingsLoaded}
+                      disabled={
+                        locked || !scopeEditable || !questionSettingsLoaded
+                      }
                       value={round}
-                      onChange={(event) => {
-                        const next = event.target.value as 'r0' | 'r1';
+                      onChange={(value) => {
+                        markDraftEdited();
+                        const next = value as 'r0' | 'r1';
                         setRound(next);
                         if (
                           !allowedQuestionTypes[next].includes(
@@ -1602,100 +1658,86 @@ export function AuthoringPage() {
                           if (nextType) setType(nextType);
                         }
                       }}
-                    >
-                      <option value="r0" disabled={!enabledRounds.r0}>
-                        Round 0, general{enabledRounds.r0 ? '' : ' (off)'}
-                      </option>
-                      <option value="r1" disabled={!enabledRounds.r1}>
-                        Round 1, by subdomain{enabledRounds.r1 ? '' : ' (off)'}
-                      </option>
-                    </select>
-                  </label>
-                  <label className="field">
+                      options={[
+                        {
+                          value: 'r0',
+                          label: `Round 0, general${enabledRounds.r0 ? '' : ' (off)'}`,
+                          disabled: !enabledRounds.r0,
+                        },
+                        {
+                          value: 'r1',
+                          label: `Round 1, by subdomain${enabledRounds.r1 ? '' : ' (off)'}`,
+                          disabled: !enabledRounds.r1,
+                        },
+                      ]}
+                    />
+                  </FormField>
+                  <FormField>
                     <span>Question type</span>
-                    <select
-                      disabled={!scopeEditable || !questionSettingsLoaded}
-                      value={type}
-                      onChange={(event) =>
-                        setType(event.target.value as typeof type)
+                    <Choice
+                      id="question-type"
+                      disabled={
+                        locked || !scopeEditable || !questionSettingsLoaded
                       }
-                    >
-                      {allowedQuestionTypes[round].includes('MCQ') ? (
-                        <option value="mcq">Multiple choice</option>
-                      ) : (
-                        type === 'mcq' && (
-                          <option value="mcq" disabled>
-                            Multiple choice (not in this round)
-                          </option>
-                        )
-                      )}
-                      {allowedQuestionTypes[round].includes('WRITTEN') ? (
-                        <option value="written">Written response</option>
-                      ) : (
-                        type === 'written' && (
-                          <option value="written" disabled>
-                            Written response (not in this round)
-                          </option>
-                        )
-                      )}
-                      {type === 'coding' && (
-                        <option value="coding" disabled>
-                          Coding (existing question)
-                        </option>
-                      )}
-                    </select>
-                  </label>
-                  <label className="field">
+                      value={type}
+                      onChange={(value) => {
+                        markDraftEdited();
+                        setType(value as typeof type);
+                      }}
+                      options={typeChoices}
+                    />
+                  </FormField>
+                  <FormField>
                     <span>Domain</span>
-                    <select
+                    <Choice
                       id="question-domain"
-                      required
-                      disabled={!scopeEditable || domains.length === 0}
+                      placeholder="Choose a domain"
+                      disabled={
+                        locked || !scopeEditable || domains.length === 0
+                      }
                       value={domainSlug}
-                      onChange={(event) => {
-                        const next = event.target.value;
+                      onChange={(next) => {
+                        markDraftEdited();
                         setDomainSlug(next);
                         const firstSubdomain = eligibleSubdomains.find(
                           (item) => item.domain_slug === next,
                         );
                         setSubdomain(firstSubdomain?.slug ?? '');
                       }}
-                    >
-                      <option value="" disabled>
-                        Choose a domain
-                      </option>
-                      {domains.map((domain) => (
-                        <option key={domain.slug} value={domain.slug}>
-                          {domain.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      options={domains.map((domain) => ({
+                        value: domain.slug,
+                        label: domain.name,
+                      }))}
+                    />
+                  </FormField>
                   {round === 'r1' && (
-                    <label className="field">
+                    <FormField>
                       <span>Subdomain</span>
-                      <select
+                      <Choice
                         id="question-subdomain"
-                        required
+                        placeholder="Choose a subdomain"
                         disabled={
-                          !scopeEditable || domainSubdomains.length === 0
+                          locked ||
+                          !scopeEditable ||
+                          domainSubdomains.length === 0
                         }
                         value={subdomain}
-                        onChange={(event) => setSubdomain(event.target.value)}
-                      >
-                        {domainSubdomains.map((item) => (
-                          <option key={item.slug} value={item.slug}>
-                            {item.name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(next) => {
+                          markDraftEdited();
+                          setSubdomain(next);
+                        }}
+                        options={domainSubdomains.map((item) => ({
+                          value: item.slug,
+                          label: item.name,
+                        }))}
+                      />
                       {domainSubdomains.length === 0 && (
                         <small className="field-hint">
                           This domain has no Round 1 subdomains. Ask an
                           administrator to add one.
                         </small>
                       )}
-                    </label>
+                    </FormField>
                   )}
                 </div>
               </section>
@@ -1705,9 +1747,9 @@ export function AuthoringPage() {
                 aria-labelledby="question-section"
               >
                 <h2 id="question-section">Question</h2>
-                <label className="field">
+                <FormField>
                   <span>Title</span>
-                  <input
+                  <Input
                     id="question-title"
                     {...errorProps('question-title')}
                     value={title}
@@ -1719,10 +1761,10 @@ export function AuthoringPage() {
                     id="question-title-error"
                     message={issueFor('question-title')}
                   />
-                </label>
-                <label className="field">
+                </FormField>
+                <FormField>
                   <span>Prompt</span>
-                  <textarea
+                  <Textarea
                     id="question-prompt"
                     {...errorProps('question-prompt')}
                     className="prompt-input"
@@ -1738,10 +1780,14 @@ export function AuthoringPage() {
                     id="question-prompt-error"
                     message={issueFor('question-prompt')}
                   />
-                </label>
+                </FormField>
                 <div className="optional-parts">
                   <ImageUploadField
-                    label="Add question image"
+                    label={
+                      questionImage
+                        ? 'Replace question image'
+                        : 'Add question image'
+                    }
                     altTextId="question-image-alt"
                     image={questionImage}
                     uploadState={uploadStates.question}
@@ -1764,9 +1810,9 @@ export function AuthoringPage() {
                     }}
                   />
                   {!showCode && (
-                    <button
-                      type="button"
-                      className="add-part-button"
+                    <Button
+                      size="compact"
+                      className="border-dashed"
                       onClick={() => {
                         setCodeOpen(true);
                         window.setTimeout(() =>
@@ -1775,31 +1821,32 @@ export function AuthoringPage() {
                       }}
                     >
                       <Code2 size={17} aria-hidden="true" /> Add code
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {showCode && (
                   <div className="code-block-editor">
                     <div className="code-block-heading">
                       <label htmlFor="question-code">Code example</label>
-                      <select
+                      <Choice
                         aria-label="Code language"
+                        className="w-36"
+                        disabled={locked}
                         value={codeLanguage}
-                        onChange={(event) =>
-                          setCodeLanguage(event.target.value)
-                        }
-                      >
-                        <option>Python</option>
-                        <option>JavaScript</option>
-                        <option>Java</option>
-                        <option>C++</option>
-                        <option>SQL</option>
-                      </select>
-                      <button
-                        className="icon-button"
-                        type="button"
-                        aria-label="Remove code example"
-                        title="Remove code example"
+                        onChange={(next) => {
+                          markDraftEdited();
+                          setCodeLanguage(next);
+                        }}
+                        options={named(
+                          'Python',
+                          'JavaScript',
+                          'Java',
+                          'C++',
+                          'SQL',
+                        )}
+                      />
+                      <IconButton
+                        label="Remove code example"
                         onClick={() => {
                           if (codeBlock) markDraftEdited();
                           setCodeBlock('');
@@ -1807,9 +1854,9 @@ export function AuthoringPage() {
                         }}
                       >
                         <X size={17} />
-                      </button>
+                      </IconButton>
                     </div>
-                    <textarea
+                    <Textarea
                       id="question-code"
                       className="code-editor-input"
                       value={codeBlock}
@@ -1824,21 +1871,22 @@ export function AuthoringPage() {
                   </div>
                 )}
                 <div className="field-grid">
-                  <label className="field">
+                  <FormField>
                     <span>Difficulty</span>
-                    <select
+                    <Choice
                       id="question-difficulty"
+                      disabled={locked}
                       value={difficulty}
-                      onChange={(event) => setDifficulty(event.target.value)}
-                    >
-                      <option>Easy</option>
-                      <option>Medium</option>
-                      <option>Hard</option>
-                    </select>
-                  </label>
-                  <label className="field">
+                      onChange={(next) => {
+                        markDraftEdited();
+                        setDifficulty(next);
+                      }}
+                      options={named('Easy', 'Medium', 'Hard')}
+                    />
+                  </FormField>
+                  <FormField>
                     <span>Time limit in seconds</span>
-                    <input
+                    <Input
                       id="question-duration"
                       {...errorProps('question-duration')}
                       type="number"
@@ -1853,7 +1901,7 @@ export function AuthoringPage() {
                       id="question-duration-error"
                       message={issueFor('question-duration')}
                     />
-                  </label>
+                  </FormField>
                 </div>
               </section>
 
@@ -1870,17 +1918,12 @@ export function AuthoringPage() {
                       aria-label="How many answers are correct"
                     >
                       {(['single', 'multiple'] as const).map((mode) => (
-                        <button
+                        <Toggle
                           key={mode}
-                          type="button"
-                          aria-pressed={answerMode === mode}
+
+                          pressed={answerMode === mode}
                           disabled={!allowedMcqModes[round].includes(mode)}
-                          title={
-                            allowedMcqModes[round].includes(mode)
-                              ? undefined
-                              : 'Not available in this round'
-                          }
-                          onClick={() => {
+                          onPressedChange={() => {
                             if (mode === answerMode) return;
                             markDraftEdited();
                             setAnswerMode(mode);
@@ -1893,10 +1936,17 @@ export function AuthoringPage() {
                           {mode === 'single'
                             ? 'One correct'
                             : 'Several correct'}
-                        </button>
+                        </Toggle>
                       ))}
                     </div>
                   </div>
+                  {allowedMcqModes[round].length === 1 && (
+                    <p className="field-hint">
+                      {allowedMcqModes[round].includes('single')
+                        ? 'This round allows one correct answer.'
+                        : 'This round allows several correct answers.'}
+                    </p>
+                  )}
                   {options.map((option, index) => {
                     const letter = String.fromCharCode(65 + index);
                     const correct = correctOptions.includes(option.id);
@@ -1908,7 +1958,7 @@ export function AuthoringPage() {
                         <span className="choice-letter" aria-hidden="true">
                           {letter}
                         </span>
-                        <input
+                        <Input
                           id={`choice-${index}`}
                           aria-invalid={
                             (Boolean(issueFor(`choice-`)) &&
@@ -1925,7 +1975,8 @@ export function AuthoringPage() {
                           placeholder={`Choice ${letter}`}
                         />
                         <ImageUploadField
-                          label={`Add image to choice ${letter}`}
+                          iconOnly
+                          label={`${option.image ? 'Replace' : 'Add'} image ${option.image ? 'for' : 'to'} choice ${letter}`}
                           image={option.image}
                           uploadState={uploadStates[option.id]}
                           onUpload={(file) =>
@@ -1951,29 +2002,29 @@ export function AuthoringPage() {
                             });
                           }}
                         />
-                        <label className="correct-toggle">
-                          <input
-                            id={`choice-correct-${index}`}
-                            className="sr-only"
-                            type={
-                              answerMode === 'single' ? 'radio' : 'checkbox'
-                            }
-                            name="correct-answer"
-                            aria-label={`Choice ${letter} is correct`}
-                            checked={correct}
-                            onChange={() =>
-                              setCorrectOptions((current) =>
-                                answerMode === 'single'
-                                  ? [option.id]
-                                  : current.includes(option.id)
-                                    ? current.filter((id) => id !== option.id)
-                                    : [...current, option.id],
-                              )
-                            }
-                          />
-                          <Check size={15} strokeWidth={3} aria-hidden="true" />
+                        <Toggle
+                          id={`choice-correct-${index}`}
+                          variant="outline"
+                          className="col-start-4 row-start-1 h-10.5 bg-card data-[state=on]:border-success data-[state=on]:bg-success-soft data-[state=on]:text-success data-[state=on]:shadow-none max-sm:px-2.5 [&_svg]:opacity-35 data-[state=on]:[&_svg]:opacity-100"
+                          aria-label={`Choice ${letter} is correct`}
+                          disabled={locked}
+                          pressed={correct}
+                          onPressedChange={() => {
+                            // With one correct answer, choosing it again keeps it.
+                            if (answerMode === 'single' && correct) return;
+                            markDraftEdited();
+                            setCorrectOptions((current) =>
+                              answerMode === 'single'
+                                ? [option.id]
+                                : current.includes(option.id)
+                                  ? current.filter((id) => id !== option.id)
+                                  : [...current, option.id],
+                            );
+                          }}
+                        >
+                          <Check strokeWidth={3} aria-hidden="true" />
                           Correct
-                        </label>
+                        </Toggle>
                       </div>
                     );
                   })}
@@ -1997,44 +2048,44 @@ export function AuthoringPage() {
                 >
                   <h2 id="coding-title">Task details</h2>
                   <div className="field-grid">
-                    <label className="field">
+                    <FormField>
                       <span>Answer language</span>
-                      <select
+                      <Choice
+                        disabled={locked}
                         value={language}
-                        onChange={(event) => setLanguage(event.target.value)}
-                      >
-                        <option>Python</option>
-                        <option>JavaScript</option>
-                        <option>Java</option>
-                        <option>C++</option>
-                      </select>
-                    </label>
-                    <label className="field">
+                        onChange={(next) => {
+                          markDraftEdited();
+                          setLanguage(next);
+                        }}
+                        options={named('Python', 'JavaScript', 'Java', 'C++')}
+                      />
+                    </FormField>
+                    <FormField>
                       <span>Constraints</span>
-                      <input
+                      <Input
                         value={constraints}
                         onChange={(event) => setConstraints(event.target.value)}
                         placeholder="1 ≤ n ≤ 10⁵"
                       />
-                    </label>
-                    <label className="field">
+                    </FormField>
+                    <FormField>
                       <span>Example input</span>
-                      <textarea
+                      <Textarea
                         rows={2}
                         value={sampleInput}
                         onChange={(event) => setSampleInput(event.target.value)}
                       />
-                    </label>
-                    <label className="field">
+                    </FormField>
+                    <FormField>
                       <span>Example output</span>
-                      <textarea
+                      <Textarea
                         rows={2}
                         value={sampleOutput}
                         onChange={(event) =>
                           setSampleOutput(event.target.value)
                         }
                       />
-                    </label>
+                    </FormField>
                   </div>
                 </section>
               )}
@@ -2048,18 +2099,18 @@ export function AuthoringPage() {
                   </span>
                 </div>
                 {type === 'mcq' ? (
-                  <label className="field">
+                  <FormField>
                     <span>Why is the answer correct?</span>
-                    <textarea
+                    <Textarea
                       value={explanation}
                       onChange={(event) => setExplanation(event.target.value)}
                       rows={3}
                     />
-                  </label>
+                  </FormField>
                 ) : (
-                  <label className="field">
+                  <FormField>
                     <span>What should a good answer include?</span>
-                    <textarea
+                    <Textarea
                       id="question-rubric"
                       {...errorProps('question-rubric')}
                       value={rubric}
@@ -2070,12 +2121,12 @@ export function AuthoringPage() {
                       id="question-rubric-error"
                       message={issueFor('question-rubric')}
                     />
-                  </label>
+                  </FormField>
                 )}
                 {type === 'coding' && (
-                  <label className="field">
+                  <FormField>
                     <span>Reference solution</span>
-                    <textarea
+                    <Textarea
                       className="code-editor-input"
                       value={referenceSolution}
                       onChange={(event) =>
@@ -2084,12 +2135,12 @@ export function AuthoringPage() {
                       rows={5}
                       spellCheck={false}
                     />
-                  </label>
+                  </FormField>
                 )}
                 <div className="field-grid">
-                  <label className="field">
+                  <FormField>
                     <span>Tags</span>
-                    <input
+                    <Input
                       id="question-tags"
                       {...errorProps('question-tags')}
                       value={tags}
@@ -2100,76 +2151,78 @@ export function AuthoringPage() {
                       id="question-tags-error"
                       message={issueFor('question-tags')}
                     />
-                  </label>
-                  <label className="field">
+                  </FormField>
+                  <FormField>
                     <span>Source</span>
-                    <input
+                    <Input
                       value={source}
                       onChange={(event) => setSource(event.target.value)}
                       placeholder="A link, or “original”"
                     />
-                  </label>
+                  </FormField>
                 </div>
               </section>
             </fieldset>
 
             {importantRevisions.length > 0 && questionHistory && (
-              <details className="question-flow">
-                <summary>History</summary>
-                {importantRevisions.map((revision) => {
-                  const events = [
-                    ...(revision.edit_source === 'ADMIN_CORRECTION'
-                      ? [
-                          {
-                            id: revision.id,
-                            created_at: revision.created_at,
-                            label: 'Correction by an administrator',
-                            feedback: null,
-                          },
-                        ]
-                      : []),
-                    ...questionHistory.submissions
-                      .filter((item) => item.revision_id === revision.id)
-                      .map((item) => ({
-                        id: item.id,
-                        created_at: item.created_at,
-                        label:
-                          item.action === 'ADMIN_LATE_SUBMISSION_EXCEPTION'
-                            ? 'Late submission allowed, sent for review'
-                            : 'Submitted for review',
-                        feedback: null,
-                      })),
-                    ...questionHistory.actions
-                      .filter((action) => action.revision_id === revision.id)
-                      .map((action) => ({
-                        id: action.id,
-                        created_at: action.created_at,
-                        label: `${action.decision === 'REQUEST_CHANGES' ? 'Changes requested' : action.decision === 'REJECT' ? 'Rejected' : 'Approved'} by ${action.stage === 'LEAD' ? 'lead' : 'admin'}`,
-                        feedback: action.feedback,
-                      })),
-                  ].sort(
-                    (left, right) =>
-                      Date.parse(left.created_at) -
-                      Date.parse(right.created_at),
-                  );
-                  return (
-                    <div key={revision.id}>
-                      <h3>Revision {revision.revision_number}</h3>
-                      <ol>
-                        {events.map((event) => (
-                          <li className="history-entry" key={event.id}>
-                            <strong>{event.label}</strong>
-                            {event.feedback && <p>{event.feedback}</p>}
-                            <small>
-                              {new Date(event.created_at).toLocaleString()}
-                            </small>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                  );
-                })}
-              </details>
+              <Collapsible className="question-flow">
+                <DisclosureTrigger>History</DisclosureTrigger>
+                <CollapsibleContent>
+                  {importantRevisions.map((revision) => {
+                    const events = [
+                      ...(revision.edit_source === 'ADMIN_CORRECTION'
+                        ? [
+                            {
+                              id: revision.id,
+                              created_at: revision.created_at,
+                              label: 'Correction by an administrator',
+                              feedback: null,
+                            },
+                          ]
+                        : []),
+                      ...questionHistory.submissions
+                        .filter((item) => item.revision_id === revision.id)
+                        .map((item) => ({
+                          id: item.id,
+                          created_at: item.created_at,
+                          label:
+                            item.action === 'ADMIN_LATE_SUBMISSION_EXCEPTION'
+                              ? 'Late submission allowed, sent for review'
+                              : 'Submitted for review',
+                          feedback: null,
+                        })),
+                      ...questionHistory.actions
+                        .filter((action) => action.revision_id === revision.id)
+                        .map((action) => ({
+                          id: action.id,
+                          created_at: action.created_at,
+                          label: `${action.decision === 'REQUEST_CHANGES' ? 'Changes requested' : action.decision === 'REJECT' ? 'Rejected' : 'Approved'} by ${action.stage === 'LEAD' ? 'lead' : 'admin'}`,
+                          feedback: action.feedback,
+                        })),
+                    ].sort(
+                      (left, right) =>
+                        Date.parse(left.created_at) -
+                        Date.parse(right.created_at),
+                    );
+                    return (
+                      <div key={revision.id}>
+                        <h3>Revision {revision.revision_number}</h3>
+                        <ol>
+                          {events.map((event) => (
+                            <li className="history-entry" key={event.id}>
+                              <strong>{event.label}</strong>
+                              {event.feedback && <p>{event.feedback}</p>}
+                              <small>
+                                {new Date(event.created_at).toLocaleString()}
+                              </small>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    );
+                  })}
+                </CollapsibleContent>
+              </Collapsible>
             )}
           </section>
 
@@ -2179,13 +2232,9 @@ export function AuthoringPage() {
           >
             <div className="preview-head">
               <h2 id="preview-title">Candidate view</h2>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label={
-                  previewExpanded ? 'Show the editor' : 'Expand preview'
-                }
-                title={previewExpanded ? 'Show the editor' : 'Expand preview'}
+              <IconButton
+                label={previewExpanded ? 'Show the editor' : 'Expand preview'}
+                className="max-md:hidden"
                 aria-pressed={previewExpanded}
                 onClick={() => setPreviewExpanded((value) => !value)}
               >
@@ -2194,7 +2243,7 @@ export function AuthoringPage() {
                 ) : (
                   <Maximize2 size={17} />
                 )}
-              </button>
+              </IconButton>
             </div>
             <CandidatePreview
               question={candidateQuestion}
@@ -2220,9 +2269,10 @@ export function AuthoringPage() {
                   {saveLabel}
                 </span>
                 {draftIssues.length > 0 && (
-                  <button
+                  <UiButton
+                    variant="link"
                     type="button"
-                    className="issues-toggle"
+                    className="h-auto px-0 py-1 font-normal underline"
                     aria-expanded={issuesOpen}
                     aria-controls="draft-issues"
                     onClick={() => setIssuesOpen((value) => !value)}
@@ -2230,19 +2280,19 @@ export function AuthoringPage() {
                     {draftIssues.length}{' '}
                     {draftIssues.length === 1 ? 'thing' : 'things'} left to fill
                     in
-                  </button>
+                  </UiButton>
                 )}
               </>
             )}
           </div>
           <div className="action-bar-buttons">
             {questionReadOnly ? (
-              <a
-                className="submit-button"
+              <ButtonLink
+                variant="primary"
                 href={newQuestionHref({ round, domain: domainSlug, subdomain })}
               >
                 Write another like this
-              </a>
+              </ButtonLink>
             ) : (
               <>
                 <Button
@@ -2273,12 +2323,14 @@ export function AuthoringPage() {
               <ul>
                 {draftIssues.map((issue) => (
                   <li key={issue.message}>
-                    <button
+                    <UiButton
+                      variant="link"
                       type="button"
+                      className="h-auto px-0 py-1 text-left font-normal whitespace-normal underline"
                       onClick={() => focusField(issue.target)}
                     >
                       {issue.message}
-                    </button>
+                    </UiButton>
                   </li>
                 ))}
               </ul>

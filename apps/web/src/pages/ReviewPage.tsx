@@ -8,8 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { CandidateQuestion } from '@gdg/shared';
-import { ListSkeleton } from '../components/Feedback';
-import { Button } from '../components/Button';
+import { EmptyState, ListSkeleton } from '../components/Feedback';
 import { CandidatePreview } from '../components/CandidatePreview';
 import {
   NoAccess,
@@ -22,6 +21,14 @@ import { StatusChip } from '../components/StatusChip';
 import { useToastMessage } from '../components/ToastNotifications';
 import { humanize } from '../lib/status';
 import { changedParts, nextInQueue } from '../lib/workflow';
+import { Button, ButtonLink } from '../components/Button';
+import { Hint, IconButton } from '../components/IconButton';
+import { PickItem } from '../components/ListItem';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Kbd } from '@/components/ui/kbd';
+import { DisclosureTrigger } from '../components/Disclosure';
+import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
+import { Textarea } from '@/components/ui/textarea';
 
 type Decision = 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT';
 type QueueItem = {
@@ -386,16 +393,13 @@ export function ReviewPage() {
           >
             <div className="queue-heading">
               <h1>Review queue</h1>
-              <button
-                className="icon-button"
-                type="button"
-                aria-label="Refresh queue"
-                title="Refresh queue"
+              <IconButton
+                label="Refresh queue"
                 disabled={Boolean(busy)}
                 onClick={() => void refreshQueue()}
               >
                 <RefreshCw size={17} />
-              </button>
+              </IconButton>
               <p>
                 {queue
                   ? `${items.length} waiting, oldest first`
@@ -405,20 +409,27 @@ export function ReviewPage() {
               </p>
             </div>
             {queueError && (
-              <p className="portal-notice error" role="alert">
-                {queueError} Use refresh to try again.
-              </p>
+              <Alert variant="destructive" className="mb-4" role="alert">
+                <AlertDescription>
+                  <span>{queueError}</span>
+                  <Button
+                    size="compact"
+                    disabled={Boolean(busy)}
+                    onClick={() => void refreshQueue()}
+                  >
+                    Try again
+                  </Button>
+                </AlertDescription>
+              </Alert>
             )}
             <div className="queue-items">
               {items.map((item) => (
-                <button
+                <PickItem
                   key={item.id}
-                  type="button"
-                  className={`queue-item${selectedId === item.id ? ' selected' : ''}`}
-                  aria-current={selectedId === item.id ? 'true' : undefined}
+                  selected={selectedId === item.id}
+                  title={item.title}
                   onClick={() => open(item.id)}
                 >
-                  <strong>{item.title}</strong>
                   <span>{placementLabel(item)}</span>
                   <span>
                     {item.author.name},{' '}
@@ -428,14 +439,16 @@ export function ReviewPage() {
                     })}
                   </span>
                   {feedbackById[item.id]?.trim() && (
-                    <span className="unsent">Unsent feedback</span>
+                    <span className="text-(--warning-ink)">
+                      Unsent feedback
+                    </span>
                   )}
-                </button>
+                </PickItem>
               ))}
             </div>
             {items.length > 1 && (
               <p className="queue-keys">
-                <kbd>J</kbd> next, <kbd>K</kbd> previous
+                <Kbd>J</Kbd> next, <Kbd>K</Kbd> previous
               </p>
             )}
           </aside>
@@ -451,9 +464,14 @@ export function ReviewPage() {
                   </h2>
                   <p>
                     {placementLabel(selected)}. By{' '}
-                    <span title={selected.author.email}>
-                      {selected.author.name}
-                    </span>
+                    <Hint text={selected.author.email}>
+                      <span
+                        tabIndex={0}
+                        className="rounded-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                      >
+                        {selected.author.name}
+                      </span>
+                    </Hint>
                     {currentRevision
                       ? `, revision ${currentRevision.revision_number}.`
                       : '.'}
@@ -464,41 +482,39 @@ export function ReviewPage() {
                   <Button
                     variant="secondary"
                     size="compact"
-                    className="queue-toggle"
+                    className="mr-1.5 min-[1181px]:hidden"
                     aria-expanded={queueOpen}
                     onClick={() => setQueueOpen((value) => !value)}
                   >
                     <List size={16} /> Queue
                   </Button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Previous question"
+                  <IconButton
+                    label="Previous question"
                     disabled={!previousId}
                     onClick={() => open(previousId)}
                   >
                     <ChevronLeft size={18} />
-                  </button>
+                  </IconButton>
                   <span>
                     {position + 1} of {items.length}
                   </span>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="Next question"
+                  <IconButton
+                    label="Next question"
                     disabled={!nextId}
                     onClick={() => open(nextId)}
                   >
                     <ChevronRight size={18} />
-                  </button>
+                  </IconButton>
                 </div>
               </header>
               {previousRevision && (
-                <p className="portal-notice info">
-                  {changes.length
-                    ? `Changed since revision ${previousRevision.revision_number}: ${changes.join(', ')}.`
-                    : `The content matches revision ${previousRevision.revision_number}.`}
-                </p>
+                <Alert variant="info" className="mb-4">
+                  <AlertDescription>
+                    {changes.length
+                      ? `Changed since revision ${previousRevision.revision_number}: ${changes.join(', ')}.`
+                      : `The content matches revision ${previousRevision.revision_number}.`}
+                  </AlertDescription>
+                </Alert>
               )}
               <div className="review-body">
                 <CandidatePreview question={selected.candidate} lettered />
@@ -515,16 +531,22 @@ export function ReviewPage() {
                         Loading…
                       </p>
                     ) : historyError ? (
-                      <div className="portal-notice error" role="alert">
-                        <span>{historyError}</span>
-                        <Button
-                          variant="secondary"
-                          size="compact"
-                          onClick={() => void loadHistory(selected.id)}
-                        >
-                          Try again
-                        </Button>
-                      </div>
+                      <Alert
+                        variant="destructive"
+                        className="mb-4"
+                        role="alert"
+                      >
+                        <AlertDescription>
+                          <span>{historyError}</span>
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            onClick={() => void loadHistory(selected.id)}
+                          >
+                            Try again
+                          </Button>
+                        </AlertDescription>
+                      </Alert>
                     ) : history?.actions.length ? (
                       history.actions.map((action) => (
                         <div className="history-entry" key={action.id}>
@@ -549,30 +571,33 @@ export function ReviewPage() {
                 </div>
               </div>
               {previousRevision && (
-                <details className="revision-comparison">
-                  <summary>
+                <Collapsible className="revision-comparison">
+                  <DisclosureTrigger>
                     See revision {previousRevision.revision_number}
-                  </summary>
-                  <div className="review-body">
-                    <CandidatePreview
-                      question={previousRevision.candidate}
-                      lettered
-                    />
-                    <AnswerKey
-                      candidate={previousRevision.candidate}
-                      details={previousRevision.private}
-                      id={`answer-key-${previousRevision.id}`}
-                    />
-                  </div>
-                </details>
+                  </DisclosureTrigger>
+                  <CollapsibleContent>
+                    <div className="review-body">
+                      <CandidatePreview
+                        question={previousRevision.candidate}
+                        lettered
+                      />
+                      <AnswerKey
+                        candidate={previousRevision.candidate}
+                        details={previousRevision.private}
+                        id={`answer-key-${previousRevision.id}`}
+                      />
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
               )}
               <section className="action-bar" aria-label="Your decision">
                 <div className="action-bar-main">
                   <label className="sr-only" htmlFor="reviewer-feedback">
                     Feedback for the author
                   </label>
-                  <textarea
+                  <Textarea
                     id="reviewer-feedback"
+                    className="min-h-10.5"
                     value={feedback}
                     onChange={(event) => {
                       const value = event.target.value;
@@ -611,38 +636,51 @@ export function ReviewPage() {
                   >
                     Request changes
                   </Button>
-                  <Button
-                    variant="primary"
-                    busy={Boolean(busy)}
-                    title={
+                  <Hint
+                    text={
                       selected.status === 'PENDING_ADMIN'
                         ? 'Publishes to the question bank and queues the Google Sheets export'
                         : 'Sends the question to an administrator for the final review'
                     }
-                    onClick={() => void decide('APPROVE')}
                   >
-                    {selected.status === 'PENDING_ADMIN'
-                      ? 'Approve and publish'
-                      : 'Approve'}
-                  </Button>
+                    <Button
+                      variant="primary"
+                      busy={Boolean(busy)}
+                      onClick={() => void decide('APPROVE')}
+                    >
+                      {selected.status === 'PENDING_ADMIN'
+                        ? 'Approve and publish'
+                        : 'Approve'}
+                    </Button>
+                  </Hint>
                 </div>
               </section>
             </section>
           ) : (
-            <section
-              className={`review-detail ${queue || queueError ? 'empty-state' : ''}`}
-            >
+            <section className="review-detail">
               {queue ? (
-                <>
-                  <ShieldCheck size={28} aria-hidden="true" />
-                  <strong>Nothing to review</strong>
-                  <p>New questions in your review area will appear here.</p>
-                  <a className="secondary-action" href="/questions/new">
-                    Write a question
-                  </a>
-                </>
+                <EmptyState
+                  icon={<ShieldCheck />}
+                  title="Nothing to review"
+                  action={
+                    <ButtonLink href="/questions/new">
+                      Write a question
+                    </ButtonLink>
+                  }
+                >
+                  New questions in your review area will appear here.
+                </EmptyState>
               ) : queueError ? (
-                <p>The queue is not available.</p>
+                <EmptyState
+                  title="The queue could not be loaded"
+                  action={
+                    <Button onClick={() => void refreshQueue()}>
+                      Try again
+                    </Button>
+                  }
+                >
+                  Check your connection, then try again.
+                </EmptyState>
               ) : (
                 <ListSkeleton label="Loading the queue" />
               )}

@@ -1,8 +1,10 @@
 import type { CandidateQuestion } from '@gdg/shared';
 import { FcGoogle } from 'react-icons/fc';
+import { ButtonLink } from './Button';
 import { CandidatePreview } from './CandidatePreview';
 import { GdgMark } from './GdgMark';
 import { ThemeToggle } from './ThemeToggle';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 
 const SAMPLE_QUESTION: CandidateQuestion = {
   type: 'mcq',
@@ -40,13 +42,16 @@ export function SignIn({ message }: { message?: string }) {
             for review.
           </p>
           {message && (
-            <p className="portal-notice error" role="alert">
-              {message}
-            </p>
+            <Alert variant="destructive" className="mb-4" role="alert">
+              <AlertDescription>{message}</AlertDescription>
+            </Alert>
           )}
-          <a className="google-sign-in" href="/api/v1/auth/google/start">
+          <ButtonLink
+            className="h-12.5 px-6 text-base"
+            href="/api/v1/auth/google/start"
+          >
             <FcGoogle size={20} aria-hidden="true" /> Continue with Google
-          </a>
+          </ButtonLink>
           <p className="field-hint">
             Use your college account, or one an administrator has approved.
           </p>

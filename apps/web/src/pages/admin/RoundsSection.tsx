@@ -249,6 +249,12 @@ function RoundCard({
     </FormField>
   );
 
+  const unticked = !setting.allowed_types.length
+    ? 'Tick at least one question format to save.'
+    : !setting.mcq_answer_modes.length
+      ? 'Tick at least one answer format to save.'
+      : '';
+
   return (
     <Collapsible asChild>
       <Card className="gap-0 overflow-hidden py-0">
@@ -378,7 +384,7 @@ function RoundCard({
                       min={1}
                       max={10000}
                       required
-                      value={setting.difficulty_marks?.[level] ?? ''}
+                      value={setting.difficulty_marks?.[level] || ''}
                       onChange={(event) => {
                         const value = Number(event.target.value) || 0;
                         onEdit({
@@ -480,20 +486,18 @@ function RoundCard({
               </fieldset>
             )}
 
+            {unticked && (
+              <p className="field-error" role="status">
+                {unticked}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="primary"
                 type="submit"
                 busy={busy}
-                disabled={
-                  !draft ||
-                  !setting.allowed_types.length ||
-                  !setting.mcq_answer_modes.length ||
-                  !setting.difficulty_marks ||
-                  Object.values(setting.difficulty_marks).some(
-                    (marks) => marks < 1 || marks > 10000,
-                  )
-                }
+                // Empty or wrong numbers are pointed out by the form itself.
+                disabled={!draft || Boolean(unticked)}
               >
                 Save {roundName(setting.code)}
               </Button>

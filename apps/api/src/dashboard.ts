@@ -40,8 +40,12 @@ router.get('/me', async (request, response) => {
       isLead || isAdmin
         ? query(
             `SELECT count(DISTINCT q.id)::int AS count FROM questions q
+        JOIN question_revisions r ON r.id = q.current_revision_id
         WHERE q.deleted_at IS NULL AND q.author_id <> $1 AND (
-          ($2::boolean AND q.status = 'PENDING_ADMIN') OR
+          ($2::boolean AND q.status = 'PENDING_ADMIN' AND r.created_by <> $1 AND NOT EXISTS (
+           SELECT 1 FROM review_actions done WHERE done.question_id = q.id AND done.revision_id = q.current_revision_id
+             AND done.stage = 'LEAD' AND done.actor_id = $1
+         )) OR
           (q.status = 'PENDING_LEAD' AND EXISTS (
             SELECT 1 FROM review_assignments x JOIN role_assignments ra
               ON ra.user_id = x.reviewer_id AND ra.role = 'DOMAIN_LEAD' AND ra.scope = x.scope

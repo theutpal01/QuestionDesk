@@ -29,7 +29,21 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: webOrigin, credentials: true }));
-app.use(express.json({ limit: '256kb' }));
+app.use((request, response, next) => {
+  if (/%00/.test(request.url)) return invalidRequest(response);
+  next();
+});
+app.use(
+  express.json({
+    limit: '256kb',
+    // PostgreSQL cannot store null characters. Throwing here gives a 400.
+    reviver: (key, value: unknown) => {
+      if (key.includes('\0') || (typeof value === 'string' && value.includes('\0')))
+        throw new SyntaxError('Null characters are not allowed.');
+      return value;
+    },
+  }),
+);
 app.use('/api/v1/auth', (_request, response, next) => {
   response.set('Cache-Control', 'no-store');
   next();
@@ -263,6 +277,15 @@ app.use((_request, response) =>
   }),
 );
 
+function invalidRequest(response: express.Response): void {
+  response.status(400).json({
+    error: {
+      code: 'INVALID_REQUEST',
+      message: 'The request could not be read. Check it and try again.',
+    },
+  });
+}
+
 const errors: ErrorRequestHandler = (error, request, response, _next) => {
   if (
     typeof error === 'object' &&
@@ -281,6 +304,15 @@ const errors: ErrorRequestHandler = (error, request, response, _next) => {
     });
     return;
   }
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'status' in error &&
+    typeof error.status === 'number' &&
+    error.status >= 400 &&
+    error.status < 500
+  )
+    return invalidRequest(response);
   console.error('Unhandled API error');
   response.status(500).json({
     error: {

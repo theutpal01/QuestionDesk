@@ -1,3 +1,6 @@
+import { confirmAction } from '../components/ConfirmDialog';
+import { Button } from '../components/Button';
+import { ListSkeleton } from '../components/Feedback';
 import {
   useCallback,
   useEffect,
@@ -23,22 +26,26 @@ import {
   notifySuccess,
   useToastMessage,
 } from '../components/ToastNotifications';
+import { humanize, statusLabel, statusTone } from '../lib/status';
 import {
+  NoAccess,
   PortalLayout,
   PortalLoading,
   usePortalSession,
 } from '../components/PortalLayout';
 
-type Tab =
-  | 'overview'
-  | 'allowlist'
-  | 'people'
-  | 'rounds'
-  | 'taxonomy'
-  | 'policies'
-  | 'sheets'
-  | 'recruitment'
-  | 'audit';
+const TAB_IDS = [
+  'overview',
+  'allowlist',
+  'people',
+  'rounds',
+  'taxonomy',
+  'policies',
+  'sheets',
+  'recruitment',
+  'audit',
+] as const;
+type Tab = (typeof TAB_IDS)[number];
 type ApiError = {
   error?: {
     message?: string;
@@ -284,13 +291,17 @@ function safeDateTimeForZoneInput(
 
 export function AdminPage() {
   const { session, loading, message } = usePortalSession();
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    return TAB_IDS.find((id) => id === requested) ?? 'overview';
+  });
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   useToastMessage(error, () => setError(''), 'error');
   useToastMessage(notice, () => setNotice(''), 'success');
   const [busy, setBusy] = useState(false);
   const [loadingTab, setLoadingTab] = useState<Tab | null>(null);
+  const [loadedTabs, setLoadedTabs] = useState<ReadonlySet<Tab>>(new Set());
   const [dashboard, setDashboard] = useState<{
     questionCounts: Array<{ status: string; count: number }>;
     questionsWithoutLead: number;
@@ -314,7 +325,7 @@ export function AdminPage() {
   const [bulkAllowEmails, setBulkAllowEmails] = useState('');
   const [users, setUsers] = useState<UserRecord[]>([]);
   const [peopleSearch, setPeopleSearch] = useState('');
-  const [peopleView, setPeopleView] = useState<'cards' | 'list'>('cards');
+  const [peopleView, setPeopleView] = useState<'cards' | 'list'>('list');
   const [peoplePage, setPeoplePage] = useState(0);
   const [peoplePageSize, setPeoplePageSize] = useState(25);
   const [taxonomy, setTaxonomy] = useState<TaxonomyRow[]>([]);
@@ -497,6 +508,7 @@ export function AdminPage() {
         );
       } finally {
         setLoadingTab((active) => (active === current ? null : active));
+        setLoadedTabs((known) => new Set(known).add(current));
       }
     },
     [request, session],
@@ -652,9 +664,12 @@ export function AdminPage() {
       .filter(Boolean)
       .join(' · ');
     if (
-      !window.confirm(
-        `Delete the ${scope} contribution rule? Submissions that depend on this rule may be blocked until another matching rule is enabled.`,
-      )
+      !(await confirmAction({
+        title: 'Delete this contribution rule?',
+        message: `${scope}. Submissions that depend on it may be blocked until another matching rule is enabled.`,
+        confirmLabel: 'Delete rule',
+        danger: true,
+      }))
     )
       return;
     setBusy(true);
@@ -1221,10 +1236,7 @@ export function AdminPage() {
     )
   )
     return (
-      <PortalLoading
-        loading={false}
-        message="Administrator access is required for this page."
-      />
+      <NoAccess message="The admin console is for administrators and community leads." />
     );
 
   const domains = [
@@ -1303,18 +1315,44 @@ export function AdminPage() {
     { id: 'recruitment', label: 'Recruitment API', icon: <Link2 size={18} /> },
     { id: 'audit', label: 'Audit history', icon: <RefreshCw size={18} /> },
   ];
+  // Until a section has loaded once, its empty tables would be misleading.
+  const shown = loadedTabs.has(tab) ? tab : null;
+  const tabLabel = tabs.find((item) => item.id === tab)?.label.toLowerCase();
+  function openTab(id: Tab) {
+    setTab(id);
+    window.history.replaceState(null, '', `/admin?tab=${id}`);
+    setError('');
+    setNotice('');
+  }
   return (
     <PortalLayout session={session} active="admin" title="Admin console">
-      <div className="content-wrap portal-content">
+      <div className="content-wrap admin-page">
         <div className="page-heading">
           <div>
             <h1>Admin console</h1>
-            <p className="page-subtitle">
-              Manage recruitment access, contribution rules, and publishing
-              integrations.
-            </p>
           </div>
+          {shown && loadingTab === tab && (
+            <p className="admin-loading" role="status">
+              <span className="spinner" aria-hidden="true" /> Updating
+            </p>
+          )}
         </div>
+        <label className="field admin-picker">
+          <span>Section</span>
+          <select
+            value={tab}
+            onChange={(event) => {
+              const next = tabs.find((item) => item.id === event.target.value);
+              if (next) openTab(next.id);
+            }}
+          >
+            {tabs.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
         <nav className="admin-tabs" aria-label="Admin settings">
           {tabs.map((item) => (
             <button
@@ -1322,25 +1360,18 @@ export function AdminPage() {
               type="button"
               aria-current={tab === item.id ? 'page' : undefined}
               className={tab === item.id ? 'active' : ''}
-              onClick={() => {
-                setTab(item.id);
-                setError('');
-                setNotice('');
-              }}
+              onClick={() => openTab(item.id)}
             >
               {item.icon}
               {item.label}
             </button>
           ))}
         </nav>
-        {loadingTab === tab && (
-          <div className="admin-loading" role="status">
-            <RefreshCw size={16} /> Updating{' '}
-            {tabs.find((item) => item.id === tab)?.label.toLowerCase()}…
-          </div>
+        {!shown && (
+          <ListSkeleton label={`Loading ${tabLabel}`} rows={4} />
         )}
 
-        {tab === 'overview' && (
+        {shown === 'overview' && (
           <section className="admin-section">
             <h2>Platform status</h2>
             {dashboard ? (
@@ -1364,7 +1395,7 @@ export function AdminPage() {
                   </div>
                   {dashboard.questionCounts.map((item) => (
                     <div className="admin-stat" key={item.status}>
-                      <span>{item.status.replaceAll('_', ' ')}</span>
+                      <span>{statusLabel(item.status)}</span>
                       <strong>{item.count}</strong>
                     </div>
                   ))}
@@ -1390,9 +1421,9 @@ export function AdminPage() {
                     <tbody>
                       {dashboard.roundDomainCounts.map((item) => (
                         <tr key={`${item.round}-${item.domain}`}>
-                          <td>{item.round}</td>
-                          <td>{item.domain}</td>
-                          <td>{item.count}</td>
+                          <td data-label="Round">{item.round}</td>
+                          <td data-label="Domain">{item.domain}</td>
+                          <td data-label="Questions">{item.count}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1415,12 +1446,12 @@ export function AdminPage() {
                           <tr
                             key={`${item.entity_id ?? 'event'}-${item.action}-${index}`}
                           >
-                            <td>
+                            <td data-label="When">
                               {new Date(item.created_at).toLocaleString()}
                             </td>
-                            <td>{item.actor_email ?? 'System'}</td>
-                            <td>{item.action}</td>
-                            <td>
+                            <td data-label="Actor">{item.actor_email ?? 'System'}</td>
+                            <td data-label="Action">{item.action}</td>
+                            <td data-label="Record">
                               {item.entity_type}
                               {item.entity_id
                                 ? ` · ${item.entity_id.slice(0, 8)}`
@@ -1449,14 +1480,14 @@ export function AdminPage() {
                       <tbody>
                         {routing.map((item) => (
                           <tr key={item.id}>
-                            <td>
+                            <td data-label="Question">
                               <a href={`/questions/${item.id}`}>{item.title}</a>
                             </td>
-                            <td>{item.round}</td>
-                            <td>
+                            <td data-label="Round">{item.round}</td>
+                            <td data-label="Updated">
                               {new Date(item.updated_at).toLocaleString()}
                             </td>
-                            <td>
+                            <td data-label="Routing">
                               <div className="route-action">
                                 <label
                                   className="sr-only"
@@ -1476,18 +1507,15 @@ export function AdminPage() {
                                   placeholder="Reason (10+ characters)"
                                   maxLength={1000}
                                 />
-                                <button
-                                  className="secondary-action compact"
-                                  type="button"
-                                  disabled={
-                                    busy ||
-                                    (routingReasons[item.id]?.trim().length ??
-                                      0) < 10
-                                  }
+                                <Button
+                                  variant="secondary" size="compact"
+
+                                  busy={busy} disabled={(routingReasons[item.id]?.trim().length ??
+                                      0) < 10}
                                   onClick={() => void routeIssue(item)}
                                 >
                                   Assign
-                                </button>
+                                </Button>
                               </div>
                             </td>
                           </tr>
@@ -1507,7 +1535,7 @@ export function AdminPage() {
           </section>
         )}
 
-        {tab === 'allowlist' && (
+        {shown === 'allowlist' && (
           <section className="admin-section">
             <h2>Sign-in allowlist</h2>
             <p className="section-intro">
@@ -1527,7 +1555,7 @@ export function AdminPage() {
               )}
             </p>
             <form
-              className="inline-form" style={{maxWidth: "unset"}}
+              className="inline-form"
               onSubmit={(event) => void saveAllowlist(event)}
             >
               <label className="field">
@@ -1540,12 +1568,12 @@ export function AdminPage() {
                   placeholder="developer@example.org"
                 />
               </label>
-              <button className="submit-button" type="submit" disabled={busy}>
+              <Button variant="primary" type="submit" busy={busy}>
                 Add account
-              </button>
+              </Button>
             </form>
             <form
-              className="inline-form" style={{maxWidth: "unset"}}
+              className="inline-form"
               onSubmit={(event) => void bulkApproveAllowlist(event)}
             >
               <label className="field">
@@ -1562,13 +1590,13 @@ export function AdminPage() {
                   or semicolons.
                 </small>
               </label>
-              <button
-                className="submit-button"
+              <Button
+                variant="primary"
                 type="submit"
-                disabled={busy || !bulkAllowEmails.trim()}
+                busy={busy} disabled={!bulkAllowEmails.trim()}
               >
                 Approve accounts
-              </button>
+              </Button>
             </form>
             <div className="table-wrap">
               <table>
@@ -1584,27 +1612,27 @@ export function AdminPage() {
                 <tbody>
                   {allowlist.map((entry) => (
                     <tr key={entry.email}>
-                      <td>{entry.email}</td>
-                      <td>
+                      <td data-label="Email">{entry.email}</td>
+                      <td data-label="Status">
                         <span
-                          className={`status-chip ${entry.enabled ? 'approved' : 'disabled'}`}
+                          className={`status-chip ${entry.enabled ? 'success' : 'neutral'}`}
                         >
                           {entry.enabled ? 'Enabled' : 'Disabled'}
                         </span>
                       </td>
-                      <td>
+                      <td data-label="Approved by">
                         {entry.approved_by_name ?? 'Bootstrap administrator'}
                       </td>
-                      <td>{new Date(entry.created_at).toLocaleDateString()}</td>
+                      <td data-label="Added">{new Date(entry.created_at).toLocaleDateString()}</td>
                       <td>
-                        <button
-                          className="secondary-action compact"
-                          type="button"
-                          disabled={busy || entry.email === session.user.email}
+                        <Button
+                          variant="secondary" size="compact"
+
+                          busy={busy} disabled={entry.email === session.user.email}
                           onClick={() => void toggleAllowlist(entry)}
                         >
                           {entry.enabled ? 'Disable' : 'Enable'}
-                        </button>
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -1614,7 +1642,7 @@ export function AdminPage() {
           </section>
         )}
 
-        {tab === 'people' && (
+        {shown === 'people' && (
           <section className="admin-section people-admin-section">
             <h2>People and scoped roles</h2>
             <p className="section-intro">
@@ -1749,7 +1777,7 @@ export function AdminPage() {
                       </span>
                       <span className="person-record-summary-meta">
                         <span
-                          className={`status-chip ${user.enabled ? 'approved' : 'disabled'}`}
+                          className={`status-chip ${user.enabled ? 'success' : 'neutral'}`}
                         >
                           {user.enabled ? 'Enabled' : 'Disabled'}
                         </span>
@@ -1779,7 +1807,7 @@ export function AdminPage() {
                           <span>{user.email}</span>
                           <span className="person-tags">
                             <span
-                              className={`status-chip ${user.enabled ? 'approved' : 'disabled'}`}
+                              className={`status-chip ${user.enabled ? 'success' : 'neutral'}`}
                             >
                               {user.enabled ? 'Enabled' : 'Disabled'}
                             </span>
@@ -1790,10 +1818,10 @@ export function AdminPage() {
                             )}
                           </span>
                         </div>
-                        <button
-                          className="secondary-action compact"
-                          type="button"
-                          disabled={busy || user.id === session.user.id}
+                        <Button
+                          variant="secondary" size="compact"
+
+                          busy={busy} disabled={user.id === session.user.id}
                           title={
                             user.id === session.user.id
                               ? 'You cannot disable your own account here.'
@@ -1802,7 +1830,7 @@ export function AdminPage() {
                           onClick={() => void toggleUserStatus(user)}
                         >
                           {user.enabled ? 'Disable account' : 'Enable account'}
-                        </button>
+                        </Button>
                       </div>
                       <div className="role-scope-grid">
                         <fieldset className="role-scope-card">
@@ -1925,13 +1953,13 @@ export function AdminPage() {
                             maxLength={120}
                           />
                         </label>
-                        <button
-                          className="secondary-action"
-                          disabled={busy}
+                        <Button
+                          variant="secondary"
+                          busy={busy}
                           type="submit"
                         >
                           <Save size={16} /> Save access
-                        </button>
+                        </Button>
                       </div>
                     </form>
                   </details>
@@ -1954,22 +1982,22 @@ export function AdminPage() {
               )}
               {filteredPeople.length > peoplePageSize && (
                 <nav className="people-pagination" aria-label="Account pages">
-                  <button
-                    className="secondary-action compact"
-                    type="button"
+                  <Button
+                    variant="secondary" size="compact"
+
                     disabled={peoplePage === 0}
                     onClick={() =>
                       setPeoplePage((page) => Math.max(0, page - 1))
                     }
                   >
                     Previous
-                  </button>
+                  </Button>
                   <span>
                     Page {peoplePage + 1} of {peoplePageCount}
                   </span>
-                  <button
-                    className="secondary-action compact"
-                    type="button"
+                  <Button
+                    variant="secondary" size="compact"
+
                     disabled={peoplePage + 1 >= peoplePageCount}
                     onClick={() =>
                       setPeoplePage((page) =>
@@ -1978,14 +2006,14 @@ export function AdminPage() {
                     }
                   >
                     Next
-                  </button>
+                  </Button>
                 </nav>
               )}
             </div>
           </section>
         )}
 
-        {tab === 'rounds' && (
+        {shown === 'rounds' && (
           <section className="admin-section">
             <h2>Round setup</h2>
             <p className="section-intro">
@@ -2328,27 +2356,21 @@ export function AdminPage() {
                       {errorText('eligibleSubdomainIds')}
                     </fieldset>
                   )}
-                  <button
-                    className="secondary-action"
+                  <Button
+                    variant="secondary"
                     type="submit"
-                    disabled={
-                      busy ||
-                      !setting.allowed_types.length ||
-                      !setting.mcq_answer_modes.length ||
-                      !setting.difficulty_marks ||
-                      Object.values(setting.difficulty_marks).some(
+                    busy={busy} disabled={!setting.allowed_types.length || !setting.mcq_answer_modes.length || !setting.difficulty_marks || Object.values(setting.difficulty_marks).some(
                         (marks) => marks < 1 || marks > 10000,
-                      )
-                    }
+                      )}
                   >
-                    {busy ? 'Saving…' : 'Save round setup'}
-                  </button>
+                    Save round setup
+                  </Button>
                 </form>
               );
             })}
           </section>
         )}
-        {tab === 'taxonomy' && (
+        {shown === 'taxonomy' && (
           <section className="admin-section">
             <h2>Domains &amp; subdomains</h2>
             <p className="section-intro">
@@ -2422,13 +2444,13 @@ export function AdminPage() {
                   />
                 </label>
               </div>
-              <button
-                className="secondary-action"
-                disabled={busy}
+              <Button
+                variant="secondary"
+                busy={busy}
                 type="submit"
               >
                 Create main domain
-              </button>
+              </Button>
             </form>
             <div className="table-wrap">
               <table>
@@ -2444,7 +2466,7 @@ export function AdminPage() {
                   {domains.length ? (
                     domains.map((domain) => (
                       <tr key={domain.id}>
-                        <td>
+                        <td data-label="Main domain">
                           <div className="taxonomy-rename">
                             <input
                               aria-label={`Domain name for ${domain.slug}`}
@@ -2460,30 +2482,26 @@ export function AdminPage() {
                             <span className="field-hint">({domain.slug})</span>
                           </div>
                         </td>
-                        <td>
+                        <td data-label="Category">
                           {domain.category === 'TECHNICAL'
                             ? 'Technical'
                             : domain.category === 'DESIGN'
                               ? 'Design'
                               : 'Management'}
                         </td>
-                        <td>
+                        <td data-label="Status">
                           <span
-                            className={`taxonomy-status ${domain.enabled ? 'is-enabled' : 'is-disabled'}`}
+                            className={`status-chip ${domain.enabled ? 'success' : 'neutral'}`}
                           >
                             {domain.enabled ? 'Enabled' : 'Disabled'}
                           </span>
                         </td>
                         <td className="taxonomy-actions">
-                          <button
-                            className="secondary-action compact"
-                            disabled={
-                              busy ||
-                              !taxonomyNames[domain.id]?.trim() ||
-                              (taxonomyNames[domain.id] ?? domain.name) ===
-                                domain.name
-                            }
-                            type="button"
+                          <Button
+                            variant="secondary" size="compact"
+                            busy={busy} disabled={!taxonomyNames[domain.id]?.trim() || (taxonomyNames[domain.id] ?? domain.name) ===
+                                domain.name}
+
                             onClick={() =>
                               void renameTaxonomy(
                                 'domain',
@@ -2493,11 +2511,11 @@ export function AdminPage() {
                             }
                           >
                             Save name
-                          </button>
-                          <button
-                            className="secondary-action compact"
-                            disabled={busy}
-                            type="button"
+                          </Button>
+                          <Button
+                            variant="secondary" size="compact"
+                            busy={busy}
+
                             onClick={() =>
                               void toggleTaxonomy(
                                 'domain',
@@ -2507,7 +2525,7 @@ export function AdminPage() {
                             }
                           >
                             {domain.enabled ? 'Disable' : 'Enable'}
-                          </button>
+                          </Button>
                         </td>
                       </tr>
                     ))
@@ -2574,13 +2592,13 @@ export function AdminPage() {
                   />
                 </label>
               </div>
-              <button
-                className="secondary-action"
-                disabled={busy || !domains.some((item) => item.enabled)}
+              <Button
+                variant="secondary"
+                busy={busy} disabled={!domains.some((item) => item.enabled)}
                 type="submit"
               >
                 Add subdomain
-              </button>
+              </Button>
             </form>
             <div className="table-wrap">
               <table>
@@ -2599,7 +2617,7 @@ export function AdminPage() {
                       .filter((item) => item.subdomain_id)
                       .map((item) => (
                         <tr key={item.subdomain_id}>
-                          <td>
+                          <td data-label="Subdomain">
                             <div className="taxonomy-rename">
                               <input
                                 aria-label={`Subdomain name for ${item.subdomain_slug}`}
@@ -2617,13 +2635,13 @@ export function AdminPage() {
                               />
                             </div>
                           </td>
-                          <td>{item.domain_name}</td>
-                          <td>
+                          <td data-label="Main domain">{item.domain_name}</td>
+                          <td data-label="Key">
                             <code>{item.subdomain_slug}</code>
                           </td>
-                          <td>
+                          <td data-label="Status">
                             <span
-                              className={`taxonomy-status ${item.domain_enabled && item.subdomain_enabled ? 'is-enabled' : 'is-disabled'}`}
+                              className={`status-chip ${item.domain_enabled && item.subdomain_enabled ? 'success' : 'neutral'}`}
                             >
                               {!item.domain_enabled
                                 ? 'Parent domain disabled'
@@ -2633,15 +2651,11 @@ export function AdminPage() {
                             </span>
                           </td>
                           <td className="taxonomy-actions">
-                            <button
-                              className="secondary-action compact"
-                              disabled={
-                                busy ||
-                                !taxonomyNames[item.subdomain_id!]?.trim() ||
-                                (taxonomyNames[item.subdomain_id!] ??
-                                  item.subdomain_name) === item.subdomain_name
-                              }
-                              type="button"
+                            <Button
+                              variant="secondary" size="compact"
+                              busy={busy} disabled={!taxonomyNames[item.subdomain_id!]?.trim() || (taxonomyNames[item.subdomain_id!] ??
+                                  item.subdomain_name) === item.subdomain_name}
+
                               onClick={() =>
                                 void renameTaxonomy(
                                   'subdomain',
@@ -2651,11 +2665,11 @@ export function AdminPage() {
                               }
                             >
                               Save name
-                            </button>
-                            <button
-                              className="secondary-action compact"
-                              disabled={busy}
-                              type="button"
+                            </Button>
+                            <Button
+                              variant="secondary" size="compact"
+                              busy={busy}
+
                               onClick={() =>
                                 void toggleTaxonomy(
                                   'subdomain',
@@ -2665,7 +2679,7 @@ export function AdminPage() {
                               }
                             >
                               {item.subdomain_enabled ? 'Disable' : 'Enable'}
-                            </button>
+                            </Button>
                           </td>
                         </tr>
                       ))
@@ -2683,7 +2697,7 @@ export function AdminPage() {
           </section>
         )}
 
-        {tab === 'policies' && (
+        {shown === 'policies' && (
           <section className="admin-section">
             <h2>Contribution policies</h2>
             <p className="section-intro">
@@ -2713,9 +2727,9 @@ export function AdminPage() {
                 <tbody>
                   {policies.map((policy) => (
                     <tr key={policy.id}>
-                      <td>
+                      <td data-label="Round / scope">
                         {policy.round} ·{' '}
-                        {policy.scope_type.replaceAll('_', ' ')}
+                        {humanize(policy.scope_type)}
                         {policy.domain_slug
                           ? ` · ${domains.find((domain) => domain.slug === policy.domain_slug)?.name ?? policy.domain_slug}`
                           : ''}
@@ -2724,11 +2738,11 @@ export function AdminPage() {
                           : ''}
                         {policy.cohort_key ? ` · ${policy.cohort_key}` : ''}
                       </td>
-                      <td>
+                      <td data-label="Minimum / target">
                         {policy.min_count} / {policy.recommended_count ?? '—'}
                       </td>
-                      <td>{policy.counting_rule.replaceAll('_', ' ')}</td>
-                      <td>
+                      <td data-label="Counted at">{humanize(policy.counting_rule)}</td>
+                      <td data-label="Deadline">
                         {policy.deadline ? (
                           <>
                             {new Date(policy.deadline).toLocaleString()}{' '}
@@ -2738,18 +2752,18 @@ export function AdminPage() {
                           'No deadline'
                         )}
                       </td>
-                      <td>
+                      <td data-label="Status">
                         <span
-                          className={`status-chip ${policy.enabled ? 'approved' : 'disabled'}`}
+                          className={`status-chip ${policy.enabled ? 'success' : 'neutral'}`}
                         >
                           {policy.enabled ? 'Enabled' : 'Disabled'}
                         </span>
                       </td>
                       <td>
                         <div className="policy-row-actions">
-                          <button
-                            className="secondary-action compact"
-                            type="button"
+                          <Button
+                            variant="secondary" size="compact"
+
                             onClick={() => {
                               setEditingPolicy(policy.id);
                               setPolicyForm({
@@ -2778,20 +2792,22 @@ export function AdminPage() {
                                   policy.revision_after_deadline_rule,
                                 enabled: policy.enabled,
                               });
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                              document
+                                .getElementById('policy-form')
+                                ?.scrollIntoView({ block: 'start' });
                             }}
                           >
                             Edit
-                          </button>
-                          <button
-                            className="reject-action compact"
-                            type="button"
-                            disabled={busy}
+                          </Button>
+                          <Button
+                            variant="danger" size="compact"
+
+                            busy={busy}
                             aria-label={`Delete ${policy.round} ${policy.scope_type} contribution rule`}
                             onClick={() => void deletePolicy(policy)}
                           >
                             <Trash2 size={14} /> Delete
-                          </button>
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -2800,6 +2816,7 @@ export function AdminPage() {
               </table>
             </div>
             <form
+              id="policy-form"
               className="admin-form"
               onSubmit={(event) => void savePolicy(event)}
             >
@@ -3059,43 +3076,41 @@ export function AdminPage() {
                 </label>
               </div>
               <div className="decision-actions">
-                <button className="submit-button" disabled={busy} type="submit">
-                  {busy
-                    ? 'Saving…'
-                    : editingPolicy
+                <Button variant="primary" busy={busy} type="submit">
+                  {editingPolicy
                       ? 'Update policy'
                       : 'Create policy'}
-                </button>
+                </Button>
                 {editingPolicy && (
-                  <button
-                    className="secondary-action"
-                    type="button"
+                  <Button
+                    variant="secondary"
+
                     onClick={() => {
                       setEditingPolicy(null);
                       setPolicyForm(blankPolicy);
                     }}
                   >
                     Cancel edit
-                  </button>
+                  </Button>
                 )}
               </div>
             </form>
           </section>
         )}
 
-        {tab === 'sheets' && (
+        {shown === 'sheets' && (
           <section className="admin-section">
             <h2>Recruitment Portal Excel export</h2>
             <p className="section-intro">
               Download fully approved MCQs in the Recruitment Portal import layout. The workbook includes Domains, Subdomains, Tests, Questions, and Options. Required test schedules, guidelines, marks, and requirement flags are blank because Question Portal does not store those values.
             </p>
             <div className="decision-actions">
-              <button className="secondary-action" type="button" disabled={busy} onClick={() => void downloadRecruitmentWorkbook()}>
+              <Button variant="secondary"  busy={busy} onClick={() => void downloadRecruitmentWorkbook()}>
                 Download MCQ workbook
-              </button>
-              <button className="secondary-action" type="button" disabled={busy || !sheetConfigured || !sheetForm.spreadsheetId} onClick={() => void syncRecruitmentWorkbook()}>
+              </Button>
+              <Button variant="secondary"  busy={busy} disabled={!sheetConfigured || !sheetForm.spreadsheetId} onClick={() => void syncRecruitmentWorkbook()}>
                 Sync workbook to Google Sheets
-              </button>
+              </Button>
             </div>
             <p className="field-hint">
               Sync updates the Domains, Subdomains, Tests, Questions, and Options tabs. It preserves target IDs and test setup values already entered in the sheet. Answer keys, explanations, and image URLs follow the export switches below.
@@ -3210,30 +3225,25 @@ export function AdminPage() {
                 </label>
               </div>
               <div className="decision-actions">
-                <button className="submit-button" disabled={busy} type="submit">
+                <Button variant="primary" busy={busy} type="submit">
                   Save Sheet settings
-                </button>
-                <button
-                  className="secondary-action"
-                  type="button"
-                  disabled={busy || !sheetConfigured}
+                </Button>
+                <Button
+                  variant="secondary"
+
+                  busy={busy} disabled={!sheetConfigured}
                   onClick={() => void testSheets()}
                 >
                   Test connection
-                </button>
-                <button
-                  className="secondary-action"
-                  type="button"
-                  disabled={
-                    busy ||
-                    !sheetConfigured ||
-                    !sheetForm.enabled ||
-                    !sheetForm.spreadsheetId
-                  }
+                </Button>
+                <Button
+                  variant="secondary"
+
+                  busy={busy} disabled={!sheetConfigured || !sheetForm.enabled || !sheetForm.spreadsheetId}
                   onClick={() => setConfirmResync(true)}
                 >
                   Re-sync all approved questions
-                </button>
+                </Button>
               </div>
               {confirmResync && (
                 <div
@@ -3248,22 +3258,22 @@ export function AdminPage() {
                     Existing sheet rows are updated using stable question IDs.
                   </span>
                   <div>
-                    <button
-                      className="secondary-action compact"
-                      type="button"
-                      disabled={busy}
+                    <Button
+                      variant="secondary" size="compact"
+
+                      busy={busy}
                       onClick={() => setConfirmResync(false)}
                     >
                       Cancel
-                    </button>
-                    <button
-                      className="submit-button compact"
-                      type="button"
-                      disabled={busy}
+                    </Button>
+                    <Button
+                      variant="primary" size="compact"
+
+                      busy={busy}
                       onClick={() => void resyncSheets()}
                     >
-                      {busy ? 'Queueing…' : 'Confirm re-sync'}
-                    </button>
+                      Confirm re-sync
+                    </Button>
                   </div>
                 </div>
               )}
@@ -3282,29 +3292,29 @@ export function AdminPage() {
                 <tbody>
                   {jobs.map((job) => (
                     <tr key={job.id}>
-                      <td>
+                      <td data-label="Question / revision">
                         {job.question_id.slice(0, 8)}… /{' '}
                         {job.revision_id.slice(0, 8)}…
                       </td>
-                      <td>
+                      <td data-label="State">
                         <span
-                          className={`status-chip ${job.status.toLowerCase()}`}
+                          className={`status-chip ${statusTone(job.status)}`}
                         >
-                          {job.status}
+                          {statusLabel(job.status)}
                         </span>
                       </td>
-                      <td>{job.attempts}</td>
-                      <td>{job.last_error ?? '—'}</td>
+                      <td data-label="Attempts">{job.attempts}</td>
+                      <td data-label="Last error">{job.last_error ?? '—'}</td>
                       <td>
                         {job.status === 'FAILED' && (
-                          <button
-                            className="secondary-action compact"
-                            disabled={busy}
-                            type="button"
+                          <Button
+                            variant="secondary" size="compact"
+                            busy={busy}
+
                             onClick={() => void retryJob(job.id)}
                           >
                             Retry
-                          </button>
+                          </Button>
                         )}
                       </td>
                     </tr>
@@ -3315,7 +3325,7 @@ export function AdminPage() {
           </section>
         )}
 
-        {tab === 'recruitment' && (
+        {shown === 'recruitment' && (
           <section className="admin-section">
             <h2>Recruitment Portal API</h2>
             <p className="section-intro">Send immutable, approved R0/R1 MCQ and Written revisions to the Recruitment staging queue. Recruitment owns test setup and candidate assignment.</p>
@@ -3324,16 +3334,16 @@ export function AdminPage() {
               {' '}Integration {recruitmentState?.enabled ? 'enabled' : 'disabled'} · Environment: {recruitmentState?.environment ?? 'unknown'}
             </div>
             <div className="decision-actions">
-              <button className="secondary-action" type="button" disabled={busy || !recruitmentState?.configured} onClick={() => void refreshRecruitmentCatalog()}>Refresh Recruitment catalog</button>
+              <Button variant="secondary"  busy={busy} disabled={!recruitmentState?.configured} onClick={() => void refreshRecruitmentCatalog()}>Refresh Recruitment catalog</Button>
               {(['R0', 'R1'] as const).map((round) => <label className="checkbox-field" key={round}>
                 <input type="checkbox" checked={recruitmentRounds.includes(round)} onChange={(event) => setRecruitmentRounds((current) => event.target.checked ? [...current, round] : current.filter((value) => value !== round))} /> {round}
               </label>)}
-              <button className="secondary-action" type="button" disabled={busy || !recruitmentRounds.length} onClick={() => void previewRecruitmentSync()}>Preview eligible questions</button>
+              <Button variant="secondary"  busy={busy} disabled={!recruitmentRounds.length} onClick={() => void previewRecruitmentSync()}>Preview eligible questions</Button>
             </div>
             {recruitmentPreview && <div className="admin-confirm-panel">
               <strong>{recruitmentPreview.eligible_count} eligible · {recruitmentPreview.excluded_count} excluded · {recruitmentPreview.estimated_bytes.toLocaleString()} bytes</strong>
               {recruitmentPreview.excluded.slice(0, 8).map((item) => <span key={`${item.question_id}:${item.reason}`}>{item.question_id.slice(0, 8)}… — {item.reason}</span>)}
-              <div><button className="submit-button compact" type="button" disabled={busy || !recruitmentPreview.eligible_count || !recruitmentState?.enabled} onClick={() => void queueRecruitmentSync()}>Queue immutable batch</button></div>
+              <div><Button variant="primary" size="compact"  busy={busy} disabled={!recruitmentPreview.eligible_count || !recruitmentState?.enabled} onClick={() => void queueRecruitmentSync()}>Queue immutable batch</Button></div>
             </div>}
             <h3>Taxonomy mappings</h3>
             <p className="field-hint">Map each QuestionDesk domain and subdomain to the corresponding Recruitment ID. Similar names are not mapped automatically.</p>
@@ -3342,12 +3352,12 @@ export function AdminPage() {
               {recruitmentCatalog?.sources.map((source) => {
                 const key = `${source.object_type}:${source.questiondesk_id}`;
                 const targets = recruitmentCatalog.targets.filter((target) => target.object_type === source.object_type && target.enabled && (source.object_type !== 'SUBDOMAIN' || !source.parent_id || target.parent_target_id));
-                return <tr key={key}><td>{source.object_type === 'SUBDOMAIN' ? '↳ ' : ''}{source.name} <span className="field-hint">({source.slug})</span></td><td><select value={mappingTargets[key] ?? ''} onChange={(event) => setMappingTargets((current) => ({ ...current, [key]: event.target.value }))}><option value="">Choose target…</option>{targets.map((target) => <option key={target.target_id} value={target.target_id}>{target.name} · {target.slug}</option>)}</select></td><td><button className="secondary-action compact" type="button" disabled={busy || !mappingTargets[key]} onClick={() => void saveRecruitmentMapping(source.object_type, source.questiondesk_id)}>Save mapping</button></td></tr>;
+                return <tr key={key}><td data-label="QuestionDesk taxonomy">{source.object_type === 'SUBDOMAIN' ? '↳ ' : ''}{source.name} <span className="field-hint">({source.slug})</span></td><td data-label="Recruitment target"><select value={mappingTargets[key] ?? ''} onChange={(event) => setMappingTargets((current) => ({ ...current, [key]: event.target.value }))}><option value="">Choose target…</option>{targets.map((target) => <option key={target.target_id} value={target.target_id}>{target.name} · {target.slug}</option>)}</select></td><td><Button variant="secondary" size="compact"  busy={busy} disabled={!mappingTargets[key]} onClick={() => void saveRecruitmentMapping(source.object_type, source.questiondesk_id)}>Save mapping</Button></td></tr>;
               })}
             </tbody></table></div>
             <h3>Recent API sync jobs</h3>
             <div className="table-wrap"><table><thead><tr><th>Batch</th><th>Status</th><th>Questions</th><th>Attempts</th><th>Error</th><th /></tr></thead><tbody>
-              {recruitmentState?.jobs.map((job) => <tr key={job.id}><td>{job.source_batch_id.slice(0, 8)}…</td><td>{job.status}</td><td>{job.item_count}</td><td>{job.attempts}</td><td>{job.last_error_code ?? '—'}</td><td>{job.status === 'FAILED' && <button className="secondary-action compact" type="button" disabled={busy} onClick={() => void retryRecruitmentJob(job.id)}>Retry</button>}</td></tr>)}
+              {recruitmentState?.jobs.map((job) => <tr key={job.id}><td data-label="Batch">{job.source_batch_id.slice(0, 8)}…</td><td data-label="Status">{job.status}</td><td data-label="Questions">{job.item_count}</td><td data-label="Attempts">{job.attempts}</td><td data-label="Error">{job.last_error_code ?? '—'}</td><td>{job.status === 'FAILED' && <Button variant="secondary" size="compact"  busy={busy} onClick={() => void retryRecruitmentJob(job.id)}>Retry</Button>}</td></tr>)}
               {!recruitmentState?.jobs.length && <tr><td colSpan={6}>No API sync jobs yet.</td></tr>}
             </tbody></table></div>
             <h3>Withdraw a synced question</h3>
@@ -3358,16 +3368,16 @@ export function AdminPage() {
                 <label className="field"><span>Revision ID (optional)</span><input value={withdrawalForm.revisionId} onChange={(event) => setWithdrawalForm({ ...withdrawalForm, revisionId: event.target.value })} /></label>
                 <label className="field"><span>Reason</span><input required minLength={5} maxLength={1000} value={withdrawalForm.reason} onChange={(event) => setWithdrawalForm({ ...withdrawalForm, reason: event.target.value })} /></label>
               </div>
-              <button className="secondary-action" type="submit" disabled={busy || !recruitmentState?.configured}>Queue withdrawal</button>
+              <Button variant="secondary" type="submit" busy={busy} disabled={!recruitmentState?.configured}>Queue withdrawal</Button>
             </form>
             <div className="table-wrap"><table><thead><tr><th>Operation</th><th>Question</th><th>Scope</th><th>Status</th><th>Error</th></tr></thead><tbody>
-              {recruitmentState?.withdrawals.map((item) => <tr key={item.id}><td>{item.source_operation_id.slice(0, 8)}…</td><td>{item.source_question_id.slice(0, 8)}…</td><td>{item.scope}</td><td>{item.status}</td><td>{item.last_error_code ?? '—'}</td></tr>)}
+              {recruitmentState?.withdrawals.map((item) => <tr key={item.id}><td data-label="Operation">{item.source_operation_id.slice(0, 8)}…</td><td data-label="Question">{item.source_question_id.slice(0, 8)}…</td><td data-label="Scope">{item.scope}</td><td data-label="Status">{item.status}</td><td data-label="Error">{item.last_error_code ?? '—'}</td></tr>)}
               {!recruitmentState?.withdrawals.length && <tr><td colSpan={5}>No withdrawal requests yet.</td></tr>}
             </tbody></table></div>
           </section>
         )}
 
-        {tab === 'audit' && (
+        {shown === 'audit' && (
           <section className="admin-section">
             <h2>Audit history</h2>
             <p className="section-intro">
@@ -3387,16 +3397,16 @@ export function AdminPage() {
                 <tbody>
                   {audit.map((item) => (
                     <tr key={item.id}>
-                      <td>{new Date(item.created_at).toLocaleString()}</td>
-                      <td>{item.actor_email ?? 'System'}</td>
-                      <td>{item.action}</td>
-                      <td>
+                      <td data-label="When">{new Date(item.created_at).toLocaleString()}</td>
+                      <td data-label="Actor">{item.actor_email ?? 'System'}</td>
+                      <td data-label="Action">{item.action}</td>
+                      <td data-label="Record">
                         {item.entity_type}
                         {item.entity_id
                           ? ` · ${item.entity_id.slice(0, 8)}`
                           : ''}
                       </td>
-                      <td>
+                      <td data-label="Details">
                         <code>{JSON.stringify(item.summary)}</code>
                       </td>
                     </tr>

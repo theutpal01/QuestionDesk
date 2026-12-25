@@ -12,7 +12,7 @@
     "typecheck": "npm run build --workspace @gdg/shared && npm run typecheck --workspace @gdg/api && npm run typecheck --workspace @gdg/web",
     "format": "prettier --write \"**/*.{ts,tsx,js,mjs,cjs,css,html,json,yml,yaml}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,cjs,css,html,json,yml,yaml}\"",
-    "test": "npm run build --workspace @gdg/shared && npm run build --workspace @gdg/api && node packages/shared/test/contracts.test.mjs && node apps/api/test/auth.test.mjs && node apps/api/test/candidate-projection.test.mjs && node apps/api/test/image-upload.test.mjs && node apps/api/test/recruitment-import-data.test.mjs && node apps/api/test/sheets-worker.test.mjs",
+    "test": "npm run build --workspace @gdg/shared && npm run build --workspace @gdg/api && node packages/shared/test/contracts.test.mjs && node apps/web/test/workflow.test.mjs && node apps/api/test/auth.test.mjs && node apps/api/test/candidate-projection.test.mjs && node apps/api/test/image-upload.test.mjs && node apps/api/test/recruitment-import-data.test.mjs && node apps/api/test/sheets-worker.test.mjs",
     "test:database": "npm run build --workspace @gdg/api && node apps/api/test/database-workflow.test.mjs",
     "db:migrate": "npm run db:migrate --workspace @gdg/api",
     "db:bootstrap-admin": "npm run db:bootstrap-admin --workspace @gdg/api"

@@ -1,5 +1,7 @@
 # GDG recruitment workspace direction
 
+> Superseded visually by the 2026-12-25 workflow redesign. See `DESIGN.md` and `docs/superpowers/specs/2026-12-25-workflow-redesign-design.md`. The product constraints below still apply.
+
 **Mode:** Operate · **Build path:** code-first · **World:** connected contribution studio · **Composition:** Dual-proof workbench (owner-selected)
 
 ## Product and cultural scene

@@ -7,7 +7,7 @@ function applyTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
   document
     .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-    ?.setAttribute('content', theme === 'dark' ? '#17191c' : '#fffdf8');
+    ?.setAttribute('content', theme === 'dark' ? '#15181d' : '#f6f7f9');
   try {
     localStorage.setItem('gdg-theme', theme);
   } catch {
@@ -22,7 +22,7 @@ function reflectTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
   document
     .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
-    ?.setAttribute('content', theme === 'dark' ? '#17191c' : '#fffdf8');
+    ?.setAttribute('content', theme === 'dark' ? '#15181d' : '#f6f7f9');
 }
 
 export function ThemeToggle() {
@@ -56,10 +56,11 @@ export function ThemeToggle() {
         setTheme(next);
       }}
       aria-label={`Switch to ${next} theme`}
-      title={`Switch to ${next} theme`}
     >
       {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
-      <span>{theme === 'dark' ? 'Light' : 'Dark'} mode</span>
+      <span className="rail-label">
+        {theme === 'dark' ? 'Light' : 'Dark'} mode
+      </span>
     </button>
   );
 }

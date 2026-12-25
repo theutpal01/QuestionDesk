@@ -1,19 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowRight,
-  Clock3,
-  MessageSquareText,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  List,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import type { CandidateQuestion } from '@gdg/shared';
-import { CandidatePreview } from './AuthoringPage';
+import { ListSkeleton } from '../components/Feedback';
+import { Button } from '../components/Button';
+import { CandidatePreview } from '../components/CandidatePreview';
 import {
+  NoAccess,
   PortalLayout,
   PortalLoading,
   usePortalSession,
 } from '../components/PortalLayout';
+import { setWorkCounts } from '../lib/work-counts';
+import { StatusChip } from '../components/StatusChip';
 import { useToastMessage } from '../components/ToastNotifications';
+import { humanize } from '../lib/status';
+import { changedParts, nextInQueue } from '../lib/workflow';
 
+type Decision = 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT';
 type QueueItem = {
   id: string;
   round: 'R0' | 'R1';
@@ -55,7 +65,24 @@ type History = {
   }>;
 };
 
-function PrivateReviewDetails({
+const TYPE_LABELS: Record<string, string> = {
+  MCQ: 'multiple choice',
+  WRITTEN: 'written',
+  CODING: 'coding',
+};
+const DECISION_LABELS: Record<string, string> = {
+  APPROVE: 'Approved',
+  REQUEST_CHANGES: 'Changes requested',
+  REJECT: 'Rejected',
+};
+
+function placementLabel(item: QueueItem) {
+  const round = item.round === 'R0' ? 'Round 0' : 'Round 1';
+  const type = TYPE_LABELS[item.type.toUpperCase()] ?? humanize(item.type);
+  return `${round} ${type}${item.subdomain ? `, ${item.subdomain}` : ''}`;
+}
+
+function AnswerKey({
   candidate,
   details,
   id,
@@ -64,76 +91,77 @@ function PrivateReviewDetails({
   details: Record<string, unknown>;
   id: string;
 }) {
-  const correctOptionIds = Array.isArray(details.correctOptionIds)
-    ? details.correctOptionIds.filter(
-        (value): value is string => typeof value === 'string',
-      )
-    : typeof details.correctOptionId === 'string'
-      ? [details.correctOptionId]
-      : [];
-  const correctOptions =
-    candidate.type === 'mcq'
-      ? candidate.options.filter((option) =>
-          correctOptionIds.includes(option.id),
-        )
-      : [];
+  const correctIds = Array.isArray(details.correctOptionIds)
+    ? details.correctOptionIds
+    : [details.correctOptionId];
+  const text = (key: string) => {
+    const value = details[key];
+    return typeof value === 'string' && value.trim() ? value : null;
+  };
+  const explanation = text('explanation');
+  const rubric = text('rubric');
+  const solution = text('referenceSolution');
+  const source = text('source');
   return (
-    <section className="review-private" aria-labelledby={id}>
+    <section className="answer-key" aria-labelledby={id}>
       <h3 id={id}>
-        <ShieldCheck size={18} /> Private evaluation details
+        {candidate.type === 'mcq' ? 'Answer key' : 'How to grade'}
       </h3>
       <p className="field-hint">
-        Visible only to authorized reviewers. These fields never enter the
-        candidate preview.
+        <ShieldCheck size={15} aria-hidden="true" /> Only reviewers see this
       </p>
       {candidate.type === 'mcq' && (
-        <p>
-          <strong>
-            {candidate.answerMode === 'multiple'
-              ? 'Correct choices'
-              : 'Correct choice'}
-            :
-          </strong>{' '}
-          {correctOptions
-            .map(
-              (option, index) =>
-                option.text ||
-                `Choice ${candidate.options.findIndex((item) => item.id === option.id) + 1}`,
-            )
-            .join('; ')}
-        </p>
+        <ul className="correct-answers" aria-label="Correct answer">
+          {candidate.options.map((option, index) =>
+            correctIds.includes(option.id) ? (
+              <li key={option.id}>
+                <Check size={16} strokeWidth={3} aria-hidden="true" />
+                <strong>{String.fromCharCode(65 + index)}</strong>
+                <span>{option.text || option.image?.altText || 'Image'}</span>
+              </li>
+            ) : null,
+          )}
+        </ul>
       )}
-      {typeof details.explanation === 'string' && (
-        <p>
-          <strong>Answer explanation:</strong>
-          <br />
-          {details.explanation}
-        </p>
-      )}
-      {typeof details.rubric === 'string' && (
-        <p>
-          <strong>Reviewer rubric:</strong>
-          <br />
-          {details.rubric}
-        </p>
-      )}
-      {typeof details.referenceSolution === 'string' && (
-        <pre className="private-code">{details.referenceSolution}</pre>
-      )}
-      {typeof details.source === 'string' && (
-        <p>
-          <strong>Source / attribution:</strong> {details.source}
-        </p>
-      )}
+      <dl>
+        {candidate.type === 'mcq' && (
+          <div>
+            <dt>Explanation</dt>
+            <dd>{explanation ?? 'The author did not add an explanation.'}</dd>
+          </div>
+        )}
+        {candidate.type !== 'mcq' && (
+          <div>
+            <dt>Rubric</dt>
+            <dd>{rubric ?? 'The author did not add a rubric.'}</dd>
+          </div>
+        )}
+        {solution && (
+          <div>
+            <dt>Reference solution</dt>
+            <dd>
+              <pre className="private-code">{solution}</pre>
+            </dd>
+          </div>
+        )}
+        {source && (
+          <div>
+            <dt>Source</dt>
+            <dd>{source}</dd>
+          </div>
+        )}
+      </dl>
     </section>
   );
 }
 
 export function ReviewPage() {
   const { session, loading, message: authMessage } = usePortalSession();
-  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [queue, setQueue] = useState<QueueItem[] | null>(null);
+  const [queueError, setQueueError] = useState('');
+  const [queueOpen, setQueueOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState('');
+  const [feedbackById, setFeedbackById] = useState<Record<string, string>>({});
   const [history, setHistory] = useState<History | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
@@ -142,8 +170,14 @@ export function ReviewPage() {
   const [error, setError] = useState('');
   useToastMessage(error, () => setError(''), 'error');
   useToastMessage(notice, () => setNotice(''), 'success');
-  const [busy, setBusy] = useState(false);
-  const selected = queue.find((item) => item.id === selectedId) ?? null;
+  const [busy, setBusy] = useState<Decision | null>(null);
+  const historyRequestRef = useRef(0);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  const items = queue ?? [];
+  const position = items.findIndex((item) => item.id === selectedId);
+  const selected = items[position] ?? null;
+  const feedback = selected ? (feedbackById[selected.id] ?? '') : '';
   const currentRevision = history?.revisions.find(
     (revision) => revision.id === selected?.revisionId,
   );
@@ -153,49 +187,54 @@ export function ReviewPage() {
           revision.revision_number < currentRevision.revision_number,
       )
     : undefined;
-  const isAdmin = Boolean(
-    session?.roles.some(
-      (role) => role.role === 'ADMIN' || role.role === 'COMMUNITY_LEAD',
-    ),
+  const changes =
+    selected && previousRevision
+      ? changedParts(previousRevision, selected)
+      : [];
+  const canReview = Boolean(
+    session?.roles.some((role) => role.role !== 'MEMBER'),
   );
-  const historyRequestRef = useRef(0);
 
   const loadQueue = useCallback(async () => {
-    if (!session) return;
-    setError('');
+    const response = await fetch('/api/v1/questions/reviews', {
+      credentials: 'include',
+    });
+    const result = (await response.json()) as {
+      data?: QueueItem[];
+      error?: { message?: string };
+    };
+    if (!response.ok || !result.data)
+      throw new Error(
+        result.error?.message ?? 'The review queue could not be loaded.',
+      );
+    return result.data;
+  }, []);
+
+  const refreshQueue = useCallback(async () => {
+    setQueueError('');
     try {
-      const response = await fetch('/api/v1/questions/reviews', {
-        credentials: 'include',
-      });
-      const result = (await response.json()) as {
-        data?: QueueItem[];
-        error?: { message?: string };
-      };
-      if (!response.ok || !result.data)
-        throw new Error(
-          result.error?.message ?? 'The review queue could not be loaded.',
-        );
-      setQueue(result.data);
+      const next = await loadQueue();
+      setQueue(next);
+      setWorkCounts({ toReview: next.length });
       setSelectedId((current) =>
-        result.data!.some((item) => item.id === current)
+        next.some((item) => item.id === current)
           ? current
-          : (result.data![0]?.id ?? null),
+          : (next[0]?.id ?? null),
       );
     } catch (caught) {
-      setError(
+      setQueueError(
         caught instanceof Error
           ? caught.message
           : 'The review queue could not be loaded.',
       );
     }
-  }, [session]);
-
-  useEffect(() => {
-    void loadQueue();
   }, [loadQueue]);
 
+  useEffect(() => {
+    if (session && canReview) void refreshQueue();
+  }, [session, canReview, refreshQueue]);
+
   const loadHistory = useCallback(async (questionId: string) => {
-    if (!session) return;
     const requestId = ++historyRequestRef.current;
     setHistoryLoading(true);
     setHistoryError('');
@@ -203,55 +242,71 @@ export function ReviewPage() {
       const response = await fetch(`/api/v1/questions/${questionId}/history`, {
         credentials: 'include',
       });
-      const result = (await response.json()) as {
-        data?: History;
-        error?: { message?: string };
-      };
+      const result = (await response.json()) as { data?: History };
       if (!response.ok || !result.data)
-        throw new Error(result.error?.message ?? 'History is unavailable.');
+        throw new Error('History is unavailable.');
       if (requestId === historyRequestRef.current) setHistory(result.data);
     } catch {
-      if (requestId === historyRequestRef.current) {
-        setHistory(null);
-        setHistoryError('Review history could not be loaded. Try again.');
-      }
+      if (requestId === historyRequestRef.current)
+        setHistoryError('Review history could not be loaded.');
     } finally {
       if (requestId === historyRequestRef.current) setHistoryLoading(false);
     }
-  }, [session]);
+  }, []);
+
+  const selectedRevisionId = selected?.revisionId;
+  useEffect(() => {
+    historyRequestRef.current += 1;
+    setHistory(null);
+    setHistoryError('');
+    setHistoryLoading(false);
+    setFeedbackError('');
+    if (selectedId && selectedRevisionId) void loadHistory(selectedId);
+  }, [selectedId, selectedRevisionId, loadHistory]);
+
+  const previousId = items[position - 1]?.id;
+  const nextId = items[position + 1]?.id;
+  function open(id: string | undefined) {
+    if (!id) return;
+    setSelectedId(id);
+    setQueueOpen(false);
+    window.scrollTo({ top: 0 });
+  }
 
   useEffect(() => {
-    if (!selected || !session) {
-      historyRequestRef.current += 1;
-      setHistory(null);
-      setHistoryError('');
-      setHistoryLoading(false);
-      return;
-    }
-    setFeedback('');
-    setFeedbackError('');
-    setHistory(null);
-    void loadHistory(selected.id);
-  }, [selected?.id, session, loadHistory]);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest('input, textarea, select, [contenteditable]')
+      )
+        return;
+      if (event.key === 'j') open(nextId);
+      if (event.key === 'k') open(previousId);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [nextId, previousId]);
 
-  async function decide(decision: 'APPROVE' | 'REQUEST_CHANGES' | 'REJECT') {
-    if (!session || !selected) return;
-    if (decision !== 'APPROVE' && !feedback.trim()) {
+  async function decide(decision: Decision) {
+    if (!session || !selected || busy) return;
+    const decided = selected;
+    const reason = feedback.trim();
+    if (decision !== 'APPROVE' && !reason) {
       setFeedbackError(
-        'Add feedback before requesting changes or rejecting this question.',
+        decision === 'REJECT'
+          ? 'Tell the author why before you reject this question.'
+          : 'Tell the author what to change first.',
       );
       document.getElementById('reviewer-feedback')?.focus();
       return;
     }
     setFeedbackError('');
-    setBusy(true);
-    setError('');
-    setNotice('');
+    setBusy(decision);
+    const final = decided.status === 'PENDING_ADMIN';
     try {
-      const stage =
-        selected.status === 'PENDING_ADMIN' ? 'admin-review' : 'lead-review';
       const response = await fetch(
-        `/api/v1/questions/${selected.id}/${stage}`,
+        `/api/v1/questions/${decided.id}/${final ? 'admin-review' : 'lead-review'}`,
         {
           method: 'POST',
           credentials: 'include',
@@ -260,35 +315,49 @@ export function ReviewPage() {
             'x-csrf-token': session.csrfToken,
           },
           body: JSON.stringify({
-            expectedRevisionId: selected.revisionId,
+            expectedRevisionId: decided.revisionId,
             decision,
-            ...(feedback.trim() ? { feedback: feedback.trim() } : {}),
+            ...(reason ? { feedback: reason } : {}),
           }),
         },
       );
-      const result = (await response.json()) as {
-        error?: { message?: string };
-        data?: { status: string };
-      };
-      if (!response.ok)
+      if (!response.ok) {
+        const result = (await response.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
         throw new Error(
           result.error?.message ?? 'The review decision could not be saved.',
         );
-      const status = result.data?.status ?? 'updated';
+      }
       setNotice(
         decision === 'APPROVE'
-          ? stage === 'admin-review'
-            ? 'Approved and published to the master bank.'
-            : 'Lead review complete. Sent to administrator review.'
+          ? final
+            ? `Published “${decided.title}”. Google Sheets sync is queued.`
+            : `Approved “${decided.title}”. An administrator reviews it next.`
           : decision === 'REQUEST_CHANGES'
-            ? 'Changes requested. The author can create a new revision.'
-            : 'Question rejected.',
+            ? `Sent “${decided.title}” back to ${decided.author.name}.`
+            : `Rejected “${decided.title}”.`,
       );
-      setFeedback('');
-      await loadQueue();
-      if (stage === 'admin-review' && decision === 'APPROVE')
-        setNotice('Approved and published. Google Sheets sync is queued.');
-      void status;
+      setFeedbackById(({ [decided.id]: _sent, ...rest }) => rest);
+      // The decision is saved, so move on even if the refresh below fails.
+      const before = items.map((item) => item.id);
+      const remaining = items.filter((item) => item.id !== decided.id);
+      const next = await loadQueue().catch(() => {
+        setQueueError('The queue could not be refreshed.');
+        return remaining;
+      });
+      setQueue(next);
+      setWorkCounts({ toReview: next.length });
+      const after = next.map((item) => item.id);
+      setSelectedId((current) =>
+        current !== decided.id && current && after.includes(current)
+          ? current
+          : nextInQueue(before, after, decided.id),
+      );
+      window.scrollTo({ top: 0 });
+      requestAnimationFrame(() =>
+        titleRef.current?.focus({ preventScroll: true }),
+      );
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -296,90 +365,78 @@ export function ReviewPage() {
           : 'The review decision could not be saved.',
       );
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   if (loading || !session)
     return <PortalLoading loading={loading} message={authMessage} />;
-  if (
-    !session.roles.some(
-      (role) =>
-        role.role === 'DOMAIN_LEAD' ||
-        role.role === 'ADMIN' ||
-        role.role === 'COMMUNITY_LEAD',
-    )
-  )
+  if (!canReview)
     return (
-      <PortalLoading
-        loading={false}
-        message="Your account does not have review access."
-      />
+      <NoAccess message="Reviewing is for domain leads and administrators. Ask an administrator if you should have access." />
     );
 
   return (
     <PortalLayout session={session} active="review" title="Review queue">
-      <div className="content-wrap portal-content">
-        <div className="page-heading">
-          <div>
-            <h1>Review queue</h1>
-            <p className="page-subtitle">
-              Review the candidate view and private evaluation details for your
-              assigned scope.
-            </p>
-          </div>
-          <button
-            className="secondary-action"
-            type="button"
-            onClick={() => void loadQueue()}
-          >
-            Refresh queue
-          </button>
-        </div>
+      <div className="content-wrap review-page">
         <div className="review-workspace">
-          <aside className="queue-list" aria-label="Questions awaiting review">
+          <aside
+            className={`queue-list${queueOpen ? ' open' : ''}`}
+            aria-label="Questions awaiting review"
+          >
             <div className="queue-heading">
-              <strong>{queue.length} awaiting review</strong>
-              <span>{isAdmin ? 'All admin reviews' : 'Assigned to you'}</span>
+              <h1>Review queue</h1>
+              <button
+                className="icon-button"
+                type="button"
+                aria-label="Refresh queue"
+                title="Refresh queue"
+                disabled={Boolean(busy)}
+                onClick={() => void refreshQueue()}
+              >
+                <RefreshCw size={17} />
+              </button>
+              <p>
+                {queue
+                  ? `${items.length} waiting, oldest first`
+                  : queueError
+                    ? 'Not loaded'
+                    : 'Loading…'}
+              </p>
             </div>
-            {queue.length === 0 ? (
-              <div className="empty-state">
-                <ShieldCheck size={27} />
-                <strong>All caught up</strong>
-                <p>New questions in your review scope will appear here.</p>
-              </div>
-            ) : (
-              queue.map((item) => (
+            {queueError && (
+              <p className="portal-notice error" role="alert">
+                {queueError} Use refresh to try again.
+              </p>
+            )}
+            <div className="queue-items">
+              {items.map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  className={`queue-item ${selectedId === item.id ? 'selected' : ''}`}
-                  onClick={() => {
-                    setSelectedId(item.id);
-                    setFeedback('');
-                  }}
+                  className={`queue-item${selectedId === item.id ? ' selected' : ''}`}
+                  aria-current={selectedId === item.id ? 'true' : undefined}
+                  onClick={() => open(item.id)}
                 >
-                  <span className="queue-item-top">
-                    <span>
-                      {item.round} · {item.type}
-                    </span>
-                    <span
-                      className={`status-chip ${item.status.toLowerCase()}`}
-                    >
-                      {item.status.replaceAll('_', ' ')}
-                    </span>
-                  </span>
                   <strong>{item.title}</strong>
-                  <span className="queue-author">
-                    By {item.author.name} ·{' '}
-                    {item.subdomain ?? 'General question'}
+                  <span>{placementLabel(item)}</span>
+                  <span>
+                    {item.author.name},{' '}
+                    {new Date(item.updatedAt).toLocaleDateString(undefined, {
+                      month: 'short',
+                      day: 'numeric',
+                    })}
                   </span>
-                  <span className="queue-time">
-                    <Clock3 size={14} />
-                    {new Date(item.updatedAt).toLocaleDateString()}
-                  </span>
+                  {feedbackById[item.id]?.trim() && (
+                    <span className="unsent">Unsent feedback</span>
+                  )}
                 </button>
-              ))
+              ))}
+            </div>
+            {items.length > 1 && (
+              <p className="queue-keys">
+                <kbd>J</kbd> next, <kbd>K</kbd> previous
+              </p>
             )}
           </aside>
           {selected ? (
@@ -389,162 +446,206 @@ export function ReviewPage() {
             >
               <header className="review-detail-head">
                 <div>
-                  <span className="eyebrow">
-                    {selected.round} · {selected.type}
-                    {selected.subdomain ? ` · ${selected.subdomain}` : ''}
-                  </span>
-                  <h2 id="review-question-title">{selected.title}</h2>
+                  <h2 id="review-question-title" ref={titleRef} tabIndex={-1}>
+                    {selected.title}
+                  </h2>
                   <p>
-                    Submitted by {selected.author.name} ({selected.author.email}
-                    )
+                    {placementLabel(selected)}. By{' '}
+                    <span title={selected.author.email}>
+                      {selected.author.name}
+                    </span>
+                    {currentRevision
+                      ? `, revision ${currentRevision.revision_number}.`
+                      : '.'}
                   </p>
                 </div>
-                <span
-                  className={`status-chip ${selected.status.toLowerCase()}`}
-                >
-                  {selected.status.replaceAll('_', ' ')}
-                </span>
+                <StatusChip status={selected.status} />
+                <div className="queue-steps">
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    className="queue-toggle"
+                    aria-expanded={queueOpen}
+                    onClick={() => setQueueOpen((value) => !value)}
+                  >
+                    <List size={16} /> Queue
+                  </Button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Previous question"
+                    disabled={!previousId}
+                    onClick={() => open(previousId)}
+                  >
+                    <ChevronLeft size={18} />
+                  </button>
+                  <span>
+                    {position + 1} of {items.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Next question"
+                    disabled={!nextId}
+                    onClick={() => open(nextId)}
+                  >
+                    <ChevronRight size={18} />
+                  </button>
+                </div>
               </header>
-              {currentRevision && (
-                <p className="revision-current-label">
-                  Reviewing revision {currentRevision.revision_number} ·{' '}
-                  {new Date(currentRevision.created_at).toLocaleString()}
+              {previousRevision && (
+                <p className="portal-notice info">
+                  {changes.length
+                    ? `Changed since revision ${previousRevision.revision_number}: ${changes.join(', ')}.`
+                    : `The content matches revision ${previousRevision.revision_number}.`}
                 </p>
               )}
-              <div className="review-candidate-wrap">
-                <CandidatePreview question={selected.candidate} />
+              <div className="review-body">
+                <CandidatePreview question={selected.candidate} lettered />
+                <div className="review-side">
+                  <AnswerKey
+                    candidate={selected.candidate}
+                    details={selected.private}
+                    id="answer-key-title"
+                  />
+                  <section className="review-history">
+                    <h3>Past decisions</h3>
+                    {historyLoading ? (
+                      <p className="field-hint" role="status">
+                        Loading…
+                      </p>
+                    ) : historyError ? (
+                      <div className="portal-notice error" role="alert">
+                        <span>{historyError}</span>
+                        <Button
+                          variant="secondary"
+                          size="compact"
+                          onClick={() => void loadHistory(selected.id)}
+                        >
+                          Try again
+                        </Button>
+                      </div>
+                    ) : history?.actions.length ? (
+                      history.actions.map((action) => (
+                        <div className="history-entry" key={action.id}>
+                          <strong>
+                            {DECISION_LABELS[action.decision] ??
+                              humanize(action.decision)}{' '}
+                            by {action.stage === 'LEAD' ? 'lead' : 'admin'}
+                          </strong>
+                          {action.feedback && <p>{action.feedback}</p>}
+                          <small>
+                            Revision {action.revision_number},{' '}
+                            {new Date(action.created_at).toLocaleDateString()}
+                          </small>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="field-hint">
+                        This is the first review of this question.
+                      </p>
+                    )}
+                  </section>
+                </div>
               </div>
-              <PrivateReviewDetails
-                candidate={selected.candidate}
-                details={selected.private}
-                id="private-details-title"
-              />
               {previousRevision && (
                 <details className="revision-comparison">
                   <summary>
-                    Compare with revision {previousRevision.revision_number} ·{' '}
-                    {new Date(previousRevision.created_at).toLocaleString()}
+                    See revision {previousRevision.revision_number}
                   </summary>
-                  <div className="review-candidate-wrap">
-                    <CandidatePreview question={previousRevision.candidate} />
+                  <div className="review-body">
+                    <CandidatePreview
+                      question={previousRevision.candidate}
+                      lettered
+                    />
+                    <AnswerKey
+                      candidate={previousRevision.candidate}
+                      details={previousRevision.private}
+                      id={`answer-key-${previousRevision.id}`}
+                    />
                   </div>
-                  <PrivateReviewDetails
-                    candidate={previousRevision.candidate}
-                    details={previousRevision.private}
-                    id={`previous-private-details-${previousRevision.id}`}
-                  />
                 </details>
               )}
-              <section className="review-history">
-                <h3>
-                  <Clock3 size={17} /> Review history
-                </h3>
-                {historyLoading ? (
-                  <p className="field-hint" role="status">Loading review history…</p>
-                ) : historyError ? (
-                  <div className="portal-notice error" role="alert">
-                    <span>{historyError}</span>
-                    <button
-                      type="button"
-                      className="secondary-action compact"
-                      onClick={() => void loadHistory(selected.id)}
-                    >
-                      Try again
-                    </button>
-                  </div>
-                ) : history?.actions.length ? (
-                  history.actions.map((action) => (
-                    <div className="history-entry" key={action.id}>
-                      <strong>
-                        {action.stage}: {action.decision.replaceAll('_', ' ')} ·
-                        Revision {action.revision_number}
-                      </strong>
-                      {action.feedback && <p>{action.feedback}</p>}
-                      <small>
-                        {new Date(action.created_at).toLocaleString()}
-                      </small>
-                    </div>
-                  ))
-                ) : (
-                  <p>No decisions recorded for this question yet.</p>
-                )}
-              </section>
-              <section className="decision-panel">
-                <label className="field">
-                  <span>
-                    Reviewer feedback{' '}
-                    <small>Required for changes or rejection</small>
-                  </span>
+              <section className="action-bar" aria-label="Your decision">
+                <div className="action-bar-main">
+                  <label className="sr-only" htmlFor="reviewer-feedback">
+                    Feedback for the author
+                  </label>
                   <textarea
                     id="reviewer-feedback"
                     value={feedback}
                     onChange={(event) => {
-                      setFeedback(event.target.value);
-                      if (event.target.value.trim()) setFeedbackError('');
+                      const value = event.target.value;
+                      setFeedbackById((current) => ({
+                        ...current,
+                        [selected.id]: value,
+                      }));
+                      if (value.trim()) setFeedbackError('');
                     }}
-                    rows={3}
+                    rows={1}
                     maxLength={10000}
                     aria-invalid={Boolean(feedbackError)}
-                    aria-describedby={feedbackError ? 'reviewer-feedback-error' : undefined}
-                    placeholder="Give the author specific, actionable feedback."
+                    aria-describedby="reviewer-feedback-help"
+                    placeholder="Feedback for the author"
                   />
-                  {feedbackError && (
-                    <small id="reviewer-feedback-error" className="field-error" role="alert">
-                      {feedbackError}
-                    </small>
-                  )}
-                </label>
-                <div className="decision-actions">
-                  <button
-                    type="button"
-                    className="secondary-action"
-                    disabled={busy}
-                    aria-busy={busy}
-                    onClick={() => void decide('REQUEST_CHANGES')}
+                  <small
+                    id="reviewer-feedback-help"
+                    className={feedbackError ? 'field-error' : 'field-hint'}
+                    role={feedbackError ? 'alert' : undefined}
                   >
-                    <MessageSquareText size={17} />{' '}
-                    {busy ? 'Saving…' : 'Request changes'}
-                  </button>
-                  <button
-                    type="button"
-                    className="reject-action"
-                    disabled={busy}
-                    aria-busy={busy}
+                    {feedbackError || 'Required unless you approve.'}
+                  </small>
+                </div>
+                <div className="action-bar-buttons">
+                  <Button
+                    variant="danger"
+                    busy={Boolean(busy)}
                     onClick={() => void decide('REJECT')}
                   >
-                    {busy ? 'Saving…' : 'Reject'}
-                  </button>
-                  <button
-                    type="button"
-                    className="submit-button"
-                    disabled={busy}
-                    aria-busy={busy}
+                    Reject
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    busy={Boolean(busy)}
+                    onClick={() => void decide('REQUEST_CHANGES')}
+                  >
+                    Request changes
+                  </Button>
+                  <Button
+                    variant="primary"
+                    busy={Boolean(busy)}
+                    title={
+                      selected.status === 'PENDING_ADMIN'
+                        ? 'Publishes to the question bank and queues the Google Sheets export'
+                        : 'Sends the question to an administrator for the final review'
+                    }
                     onClick={() => void decide('APPROVE')}
                   >
-                    {busy
-                      ? 'Saving…'
-                      : selected.status === 'PENDING_ADMIN'
-                        ? 'Approve and publish'
-                        : 'Approve for admin'}{' '}
-                    <ArrowRight size={17} />
-                  </button>
+                    {selected.status === 'PENDING_ADMIN'
+                      ? 'Approve and publish'
+                      : 'Approve'}
+                  </Button>
                 </div>
-                {selected.status === 'PENDING_ADMIN' && (
-                  <p className="field-hint">
-                    Final approval publishes this revision to the master bank
-                    and queues its configured Google Sheets export.
-                  </p>
-                )}
               </section>
             </section>
           ) : (
-            <section className="review-detail empty-state">
-              <ShieldCheck size={30} />
-              <strong>Select a question to review</strong>
-              <p>
-                Choose an item in the queue to see its candidate preview and
-                private review details.
-              </p>
+            <section
+              className={`review-detail ${queue || queueError ? 'empty-state' : ''}`}
+            >
+              {queue ? (
+                <>
+                  <ShieldCheck size={28} aria-hidden="true" />
+                  <strong>Nothing to review</strong>
+                  <p>New questions in your review area will appear here.</p>
+                  <a className="secondary-action" href="/questions/new">
+                    Write a question
+                  </a>
+                </>
+              ) : queueError ? (
+                <p>The queue is not available.</p>
+              ) : (
+                <ListSkeleton label="Loading the queue" />
+              )}
             </section>
           )}
         </div>

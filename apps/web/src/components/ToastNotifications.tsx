@@ -105,7 +105,7 @@ export function PortalToaster() {
   return (
     <Toaster
       theme={theme}
-      position="bottom-right"
+      position="top-right"
       duration={3000}
       richColors
       closeButton

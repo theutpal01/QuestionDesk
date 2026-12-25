@@ -3,7 +3,7 @@ import {
   parseMarkdown,
   type MarkdownBlock,
   type MarkdownInline,
-} from '@gdg/shared';
+} from '@gdg/shared/markdown';
 import { CodeHighlight } from './CodeHighlight';
 
 export function MarkdownContent({

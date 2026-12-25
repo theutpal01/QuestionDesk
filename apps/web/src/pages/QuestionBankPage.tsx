@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpenCheck,
   ChevronLeft,
@@ -7,9 +7,15 @@ import {
   FilePlus2,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { CandidatePreview } from './AuthoringPage';
+import { confirmAction } from '../components/ConfirmDialog';
+import { EmptyState, ListSkeleton } from '../components/Feedback';
+import { Button } from '../components/Button';
+import { CandidatePreview } from '../components/CandidatePreview';
+import { StatusChip } from '../components/StatusChip';
+import { statusLabel } from '../lib/status';
 import {
   PortalLayout,
   PortalLoading,
@@ -87,8 +93,18 @@ export function QuestionBankPage() {
   const [view, setView] = useState<View>('mine');
   const [items, setItems] = useState<BankItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  function showQuestion(id: string) {
+    setSelectedId(id);
+    // On narrow screens the question sits below the list, out of view.
+    if (window.matchMedia('(max-width: 920px)').matches)
+      window.setTimeout(() => detailRef.current?.scrollIntoView());
+  }
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(
+    () => new URLSearchParams(window.location.search).get('status') ?? '',
+  );
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [bankFilters, setBankFilters] = useState<BankFilters>(emptyFilters);
   const [appliedFilters, setAppliedFilters] =
     useState<BankFilters>(emptyFilters);
@@ -102,7 +118,7 @@ export function QuestionBankPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
-  const [loadingList, setLoadingList] = useState(false);
+  const [loadingList, setLoadingList] = useState(true);
   const [lateReason, setLateReason] = useState('');
   const [authorizingLate, setAuthorizingLate] = useState(false);
   const [archiveReason, setArchiveReason] = useState('');
@@ -195,27 +211,34 @@ export function QuestionBankPage() {
             `${item.title} ${item.author_name ?? ''} ${item.domain_name ?? ''} ${item.category ?? ''} ${item.subdomain ?? ''} ${item.round} ${item.type} ${item.status ?? ''}`
               .toLowerCase()
               .includes(search.toLowerCase()) &&
-            (!statusFilter || item.status === statusFilter),
+            item.status?.startsWith(statusFilter) !== false,
         );
   const statusOptions = canViewReviewOutcomes
     ? [
         'DRAFT',
         'PENDING_LEAD',
         'PENDING_ADMIN',
-        'CHANGES_REQUESTED_LEAD',
-        'CHANGES_REQUESTED_ADMIN',
-        'REJECTED_LEAD',
-        'REJECTED_ADMIN',
+        'CHANGES_REQUESTED',
+        'REJECTED',
         'APPROVED',
       ]
-    : [
-        'DRAFT',
-        'CHANGES_REQUESTED_LEAD',
-        'CHANGES_REQUESTED_ADMIN',
-        'SUBMITTED',
-      ];
-  const displayStatus = (status: string) =>
-    status === 'SUBMITTED' ? 'Submitted' : status.replaceAll('_', ' ');
+    : ['DRAFT', 'CHANGES_REQUESTED', 'SUBMITTED'];
+  const activeFilterCount = Object.entries(appliedFilters).filter(
+    ([key, value]) => key !== 'search' && value,
+  ).length;
+  const isFiltered = Boolean(
+    view === 'approved'
+      ? activeFilterCount || appliedFilters.search
+      : search || statusFilter,
+  );
+  function clearFilters() {
+    setSearch('');
+    setStatusFilter('');
+    setBankFilters(emptyFilters);
+    setAppliedFilters(emptyFilters);
+    setPage(1);
+    setSelectedIds([]);
+  }
   const canManageSelected =
     isAdmin ||
     Boolean(
@@ -370,9 +393,12 @@ export function QuestionBankPage() {
       return;
     }
     if (
-      !window.confirm(
-        `Archive “${selected.title}” from the portal? Its audit history and any previous Sheets export will be retained.`,
-      )
+      !(await confirmAction({
+        title: 'Archive this question?',
+        message: `“${selected.title}” leaves the portal’s lists and exports. Its history and any previous Google Sheets export are kept.`,
+        confirmLabel: 'Archive question',
+        danger: true,
+      }))
     )
       return;
     setArchiving(true);
@@ -416,9 +442,12 @@ export function QuestionBankPage() {
       !session ||
       !selected ||
       selected.status !== 'DRAFT' ||
-      !window.confirm(
-        `Delete draft “${selected.title}”? It will be removed from your workspace.`,
-      )
+      !(await confirmAction({
+        title: 'Delete this draft?',
+        message: `“${selected.title}” will be removed from your workspace.`,
+        confirmLabel: 'Delete draft',
+        danger: true,
+      }))
     )
       return;
     setDeleting(true);
@@ -454,39 +483,38 @@ export function QuestionBankPage() {
     return <PortalLoading loading={loading} message={message} />;
   return (
     <PortalLayout session={session} active="bank" title="Question bank">
-      <div className="content-wrap portal-content">
+      <div className="content-wrap bank-page">
         <div className="page-heading">
           <div>
             <h1>{canBrowseApprovedBank ? 'Question bank' : 'My questions'}</h1>
-            <p className="page-subtitle">
-              {canBrowseApprovedBank
-                ? 'Track your drafts and browse approved questions in your access scope.'
-                : 'Track and continue working on your questions.'}
-            </p>
           </div>
           <a className="submit-button" href="/questions/new">
-            <FilePlus2 size={18} /> New question
+            <FilePlus2 size={18} aria-hidden="true" /> Write a question
           </a>
         </div>
-        <div className="bank-toolbar">
+        <form
+          className="bank-toolbar"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (view === 'approved') applyBankFilters();
+          }}
+        >
           <div className="view-switch" role="group" aria-label="Question list">
             <button
               type="button"
               aria-pressed={view === 'mine'}
-              className={view === 'mine' ? 'active' : ''}
               onClick={() => {
                 setView('mine');
                 setPage(1);
                 setSelectedIds([]);
               }}
             >
-              {isAdmin ? 'Accessible questions' : 'My questions'}
+              {isAdmin ? 'All questions' : 'My questions'}
             </button>
             {canBrowseApprovedBank && (
               <button
                 type="button"
                 aria-pressed={view === 'approved'}
-                className={view === 'approved' ? 'active' : ''}
                 onClick={() => {
                   setView('approved');
                   setPage(1);
@@ -510,13 +538,14 @@ export function QuestionBankPage() {
               </label>
               <label className="filter-select">
                 <select
+                  aria-label="Status"
                   value={statusFilter}
                   onChange={(event) => setStatusFilter(event.target.value)}
                 >
                   <option value="">All statuses</option>
                   {statusOptions.map((status) => (
                     <option key={status} value={status}>
-                      {displayStatus(status)}
+                      {statusLabel(status)}
                     </option>
                   ))}
                 </select>
@@ -538,198 +567,227 @@ export function QuestionBankPage() {
                   aria-label="Search approved questions"
                 />
               </label>
-              <button
-                type="button"
-                className="secondary-action"
-                onClick={applyBankFilters}
+              <Button type="submit" variant="secondary">
+                Search
+              </Button>
+              <Button
+                variant="secondary"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((value) => !value)}
               >
-                Apply filters
-              </button>
+                <SlidersHorizontal size={16} aria-hidden="true" /> Filters
+                {activeFilterCount > 0 && ` (${activeFilterCount})`}
+              </Button>
             </>
           )}
           <button
             type="button"
-            className="secondary-action"
+            className="icon-button"
+            aria-label="Refresh questions"
+            title="Refresh questions"
             disabled={loadingList}
             onClick={() => void loadItems()}
           >
-            <RefreshCw size={16} /> Refresh
+            <RefreshCw size={17} />
           </button>
-        </div>
-        {view === 'approved' && (
+        </form>
+        {view === 'approved' && filtersOpen && (
           <>
-          {taxonomyError && (
-            <p className="portal-notice warning" role="status">
-              {taxonomyError}
-            </p>
-          )}
-          <section
-            className="bank-filter-panel"
-            aria-label="Approved bank filters"
-          >
-            <label className="filter-select">
-              <span>Round</span>
-              <select
-                value={bankFilters.round}
-                onChange={(event) =>
-                  setBankFilters({ ...bankFilters, round: event.target.value })
-                }
-              >
-                <option value="">All rounds</option>
-                <option value="R0">Round 0</option>
-                <option value="R1">Round 1</option>
-              </select>
-            </label>
-            <label className="filter-select">
-              <span>Category</span>
-              <select
-                value={bankFilters.category}
-                onChange={(event) =>
-                  setBankFilters({
-                    ...bankFilters,
-                    category: event.target.value,
-                  })
-                }
-              >
-                <option value="">All categories</option>
-                <option value="TECHNICAL">Technical</option>
-                <option value="DESIGN">Design</option>
-                <option value="MANAGEMENT">Management</option>
-              </select>
-            </label>
-            <label className="filter-select">
-              <span>Subdomain</span>
-              <select
-                value={bankFilters.subdomain}
-                onChange={(event) =>
-                  setBankFilters({
-                    ...bankFilters,
-                    subdomain: event.target.value,
-                  })
-                }
-              >
-                <option value="">All subdomains</option>
-                {taxonomy.map((item) => (
-                  <option key={item.slug} value={item.slug}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="filter-select">
-              <span>Type</span>
-              <select
-                value={bankFilters.type}
-                onChange={(event) =>
-                  setBankFilters({ ...bankFilters, type: event.target.value })
-                }
-              >
-                <option value="">All types</option>
-                <option value="MCQ">MCQ</option>
-                <option value="WRITTEN">Written</option>
-              </select>
-            </label>
-            <label className="filter-select">
-              <span>Difficulty</span>
-              <select
-                value={bankFilters.difficulty}
-                onChange={(event) =>
-                  setBankFilters({
-                    ...bankFilters,
-                    difficulty: event.target.value,
-                  })
-                }
-              >
-                <option value="">All levels</option>
-                <option value="EASY">Easy</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="HARD">Hard</option>
-              </select>
-            </label>
-            <label className="filter-select">
-              <span>Tag</span>
-              <input
-                value={bankFilters.tag}
-                onChange={(event) =>
-                  setBankFilters({ ...bankFilters, tag: event.target.value })
-                }
-                placeholder="Exact tag"
-              />
-            </label>
-            {isAdmin && (
+            {taxonomyError && (
+              <p className="portal-notice warning" role="status">
+                {taxonomyError}
+              </p>
+            )}
+            <form
+              className="bank-filter-panel"
+              aria-label="Approved bank filters"
+              onSubmit={(event) => {
+                event.preventDefault();
+                applyBankFilters();
+              }}
+            >
               <label className="filter-select">
-                <span>Author</span>
-                <input
-                  value={bankFilters.author}
+                <span>Round</span>
+                <select
+                  value={bankFilters.round}
                   onChange={(event) =>
                     setBankFilters({
                       ...bankFilters,
-                      author: event.target.value,
+                      round: event.target.value,
                     })
                   }
-                  placeholder="Name or email"
+                >
+                  <option value="">All rounds</option>
+                  <option value="R0">Round 0</option>
+                  <option value="R1">Round 1</option>
+                </select>
+              </label>
+              <label className="filter-select">
+                <span>Category</span>
+                <select
+                  value={bankFilters.category}
+                  onChange={(event) =>
+                    setBankFilters({
+                      ...bankFilters,
+                      category: event.target.value,
+                    })
+                  }
+                >
+                  <option value="">All categories</option>
+                  <option value="TECHNICAL">Technical</option>
+                  <option value="DESIGN">Design</option>
+                  <option value="MANAGEMENT">Management</option>
+                </select>
+              </label>
+              <label className="filter-select">
+                <span>Subdomain</span>
+                <select
+                  value={bankFilters.subdomain}
+                  onChange={(event) =>
+                    setBankFilters({
+                      ...bankFilters,
+                      subdomain: event.target.value,
+                    })
+                  }
+                >
+                  <option value="">All subdomains</option>
+                  {taxonomy.map((item) => (
+                    <option key={item.slug} value={item.slug}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filter-select">
+                <span>Type</span>
+                <select
+                  value={bankFilters.type}
+                  onChange={(event) =>
+                    setBankFilters({ ...bankFilters, type: event.target.value })
+                  }
+                >
+                  <option value="">All types</option>
+                  <option value="MCQ">MCQ</option>
+                  <option value="WRITTEN">Written</option>
+                </select>
+              </label>
+              <label className="filter-select">
+                <span>Difficulty</span>
+                <select
+                  value={bankFilters.difficulty}
+                  onChange={(event) =>
+                    setBankFilters({
+                      ...bankFilters,
+                      difficulty: event.target.value,
+                    })
+                  }
+                >
+                  <option value="">All levels</option>
+                  <option value="EASY">Easy</option>
+                  <option value="MEDIUM">Medium</option>
+                  <option value="HARD">Hard</option>
+                </select>
+              </label>
+              <label className="filter-select">
+                <span>Tag</span>
+                <input
+                  value={bankFilters.tag}
+                  onChange={(event) =>
+                    setBankFilters({ ...bankFilters, tag: event.target.value })
+                  }
+                  placeholder="Exact tag"
                 />
               </label>
-            )}
-            <label className="filter-select">
-              <span>Approved from</span>
-              <input
-                type="date"
-                value={bankFilters.from}
-                onChange={(event) =>
-                  setBankFilters({
-                    ...bankFilters,
-                    from: event.target.value
-                      ? `${event.target.value}T00:00:00.000Z`
-                      : '',
-                  })
-                }
-              />
-            </label>
-            <label className="filter-select">
-              <span>Approved through</span>
-              <input
-                type="date"
-                value={bankFilters.to.slice(0, 10)}
-                onChange={(event) =>
-                  setBankFilters({
-                    ...bankFilters,
-                    to: event.target.value
-                      ? `${event.target.value}T00:00:00.000Z`
-                      : '',
-                  })
-                }
-              />
-            </label>
-            <label className="filter-select">
-              <span>Duration min (sec)</span>
-              <input
-                type="number"
-                min="1"
-                value={bankFilters.minDuration}
-                onChange={(event) =>
-                  setBankFilters({
-                    ...bankFilters,
-                    minDuration: event.target.value,
-                  })
-                }
-              />
-            </label>
-            <label className="filter-select">
-              <span>Duration max (sec)</span>
-              <input
-                type="number"
-                min="1"
-                value={bankFilters.maxDuration}
-                onChange={(event) =>
-                  setBankFilters({
-                    ...bankFilters,
-                    maxDuration: event.target.value,
-                  })
-                }
-              />
-            </label>
-          </section>
+              {isAdmin && (
+                <label className="filter-select">
+                  <span>Author</span>
+                  <input
+                    value={bankFilters.author}
+                    onChange={(event) =>
+                      setBankFilters({
+                        ...bankFilters,
+                        author: event.target.value,
+                      })
+                    }
+                    placeholder="Name or email"
+                  />
+                </label>
+              )}
+              <label className="filter-select">
+                <span>Approved from</span>
+                <input
+                  type="date"
+                  value={bankFilters.from.slice(0, 10)}
+                  onChange={(event) =>
+                    setBankFilters({
+                      ...bankFilters,
+                      from: event.target.value
+                        ? `${event.target.value}T00:00:00.000Z`
+                        : '',
+                    })
+                  }
+                />
+              </label>
+              <label className="filter-select">
+                <span>Approved through</span>
+                <input
+                  type="date"
+                  value={bankFilters.to.slice(0, 10)}
+                  onChange={(event) =>
+                    setBankFilters({
+                      ...bankFilters,
+                      to: event.target.value
+                        ? `${event.target.value}T00:00:00.000Z`
+                        : '',
+                    })
+                  }
+                />
+              </label>
+              <label className="filter-select">
+                <span>Shortest time (seconds)</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={bankFilters.minDuration}
+                  onChange={(event) =>
+                    setBankFilters({
+                      ...bankFilters,
+                      minDuration: event.target.value,
+                    })
+                  }
+                />
+              </label>
+              <label className="filter-select">
+                <span>Longest time (seconds)</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={bankFilters.maxDuration}
+                  onChange={(event) =>
+                    setBankFilters({
+                      ...bankFilters,
+                      maxDuration: event.target.value,
+                    })
+                  }
+                />
+              </label>
+              <div className="bank-filter-actions">
+                <Button type="submit" variant="primary">
+                  Apply filters
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setBankFilters(emptyFilters);
+                    setAppliedFilters(emptyFilters);
+                    setPage(1);
+                    setSelectedIds([]);
+                  }}
+                >
+                  Clear
+                </Button>
+              </div>
+            </form>
           </>
         )}
         {view === 'approved' && (
@@ -743,28 +801,26 @@ export function QuestionBankPage() {
               Select this page
             </label>
             <span>
-              {selectedIds.length} selected · {bankMeta.total} approved
-              questions
-              {selectedIds.length >= 500 ? ' · maximum selection reached' : ''}
+              {selectedIds.length} of {bankMeta.total} selected
+              {selectedIds.length >= 500 ? ' (the most you can export)' : ''}
             </span>
             <div className="bank-export-actions">
-              <button
-                type="button"
-                className="secondary-action"
-                disabled={!selectedIds.length || exporting}
+              <Button
+                variant="secondary"
+                busy={exporting}
+                disabled={!selectedIds.length}
                 onClick={() => void exportSelected('csv')}
               >
-                <Download size={16} /> {exporting ? 'Preparing…' : 'Export CSV'}
-              </button>
-              <button
-                type="button"
-                className="secondary-action"
-                disabled={!selectedIds.length || exporting}
+                <Download size={16} /> Export CSV
+              </Button>
+              <Button
+                variant="secondary"
+                busy={exporting}
+                disabled={!selectedIds.length}
                 onClick={() => void exportSelected('xlsx')}
               >
-                <Download size={16} />{' '}
-                {exporting ? 'Preparing…' : 'Export XLSX'}
-              </button>
+                <Download size={16} /> Export XLSX
+              </Button>
             </div>
           </div>
         )}
@@ -776,7 +832,7 @@ export function QuestionBankPage() {
             }
           >
             {loadingList ? (
-              <p className="list-loading">Loading questions…</p>
+              <ListSkeleton label="Loading questions" rows={6} />
             ) : filtered.length ? (
               filtered.map((item) => (
                 <div className="bank-row" key={item.id}>
@@ -793,89 +849,81 @@ export function QuestionBankPage() {
                   <button
                     type="button"
                     className={`bank-item ${selectedId === item.id ? 'selected' : ''}`}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => showQuestion(item.id)}
                   >
-                    <span className="queue-item-top">
-                      <span>
-                        {item.round} · {item.category ?? 'Uncategorized'} ·{' '}
-                        {item.type}
-                      </span>
-                      {item.status && (
-                        <span
-                          className={`status-chip ${item.status.toLowerCase()}`}
-                        >
-                          {displayStatus(item.status)}
-                        </span>
-                      )}
-                    </span>
                     <strong>{item.title}</strong>
                     <span>
-                      {item.subdomain ??
-                        item.domain_name ??
-                        'Domain unavailable'}
-                      {item.difficulty ? ` · ${item.difficulty}` : ''}
+                      {item.round === 'R0' ? 'Round 0' : 'Round 1'},{' '}
+                      {item.subdomain ?? item.domain_name ?? 'no domain'}
+                      {item.difficulty
+                        ? `, ${item.difficulty.toLowerCase()}`
+                        : ''}
                     </span>
-                    {item.author_name && (
-                      <small>Created by {item.author_name}</small>
-                    )}
-                    {item.revision_number && (
-                      <small>Revision {item.revision_number}</small>
+                    {item.author_name && <span>{item.author_name}</span>}
+                    {item.status && view === 'mine' && (
+                      <StatusChip status={item.status} />
                     )}
                   </button>
                 </div>
               ))
             ) : (
-              <div className="empty-state">
-                <BookOpenCheck size={26} />
-                <strong>
-                  {view === 'mine'
-                    ? 'No questions yet'
-                    : 'No approved questions in scope'}
-                </strong>
-                <p>
-                  {search || appliedFilters.search
-                    ? 'Try a different search or filter.'
+              <EmptyState
+                icon={<BookOpenCheck size={26} aria-hidden="true" />}
+                title={
+                  isFiltered
+                    ? 'No matching questions'
                     : view === 'mine'
-                      ? 'Start a draft and it will appear here.'
-                      : 'Approved questions available to your role will appear here.'}
-                </p>
-              </div>
+                      ? 'No questions yet'
+                      : 'No approved questions yet'
+                }
+                action={
+                  isFiltered ? (
+                    <Button onClick={clearFilters}>
+                      Clear search and filters
+                    </Button>
+                  ) : view === 'mine' ? (
+                    <a className="secondary-action" href="/questions/new">
+                      Write a question
+                    </a>
+                  ) : undefined
+                }
+              >
+                {isFiltered
+                  ? 'Nothing here fits your search and filters.'
+                  : view === 'mine'
+                    ? 'Start a draft and it will appear here.'
+                    : 'Approved questions available to your role will appear here.'}
+              </EmptyState>
             )}
             {view === 'approved' && bankMeta.pageCount > 1 && (
               <nav className="bank-pagination" aria-label="Approved bank pages">
-                <button
-                  type="button"
-                  className="secondary-action"
+                <Button
+                  variant="secondary"
                   disabled={page <= 1 || loadingList}
                   onClick={() => setPage((current) => current - 1)}
                 >
                   <ChevronLeft size={16} /> Previous
-                </button>
+                </Button>
                 <span>
                   Page {bankMeta.page} of {bankMeta.pageCount}
                 </span>
-                <button
-                  type="button"
-                  className="secondary-action"
+                <Button
+                  variant="secondary"
                   disabled={page >= bankMeta.pageCount || loadingList}
                   onClick={() => setPage((current) => current + 1)}
                 >
                   Next <ChevronRight size={16} />
-                </button>
+                </Button>
               </nav>
             )}
           </aside>
-          <section className="bank-detail">
+          <section className="bank-detail" ref={detailRef}>
             {selected ? (
               <>
                 {selected.candidate ? (
                   <>
                     <div className="bank-detail-actions">
-                      <span className="eyebrow">
-                        Candidate-facing version · {selected.round} ·{' '}
-                        {selected.domain_name ?? selected.category ?? 'Domain'}
-                        {selected.subdomain ? ` · ${selected.subdomain}` : ''}
-                      </span>
+                      <h2>Candidate view</h2>
                       {view === 'mine' && (
                         <a
                           className="secondary-action"
@@ -901,11 +949,8 @@ export function QuestionBankPage() {
                   <div className="empty-state">
                     <BookOpenCheck size={28} />
                     <strong>{selected.title}</strong>
-                    <p>Status: {displayStatus(selected.status ?? '')}</p>
-                    <p>
-                      Open the question to view and continue editing its latest
-                      revision.
-                    </p>
+                    <StatusChip status={selected.status} />
+                    <p>Open the question to see and edit the latest version.</p>
                     <a
                       className="submit-button"
                       href={`/questions/${selected.id}`}
@@ -913,23 +958,22 @@ export function QuestionBankPage() {
                       Open question
                     </a>
                     {view === 'mine' && selected.status === 'DRAFT' && (
-                      <button
-                        type="button"
-                        className="reject-action draft-delete-action"
-                        disabled={deleting}
+                      <Button
+                        variant="danger"
+                        busy={deleting}
                         onClick={() => void deleteDraft()}
                       >
                         <Trash2 size={16} />
-                        {deleting ? 'Deleting…' : 'Delete draft'}
-                      </button>
+                        Delete draft
+                      </Button>
                     )}
                   </div>
                 )}
                 {canManageSelected &&
                   view === 'mine' &&
                   selected.status === 'DRAFT' && (
-                    <div className="late-exception">
-                      <h3>Authorize a late submission</h3>
+                    <details className="manage-action">
+                      <summary>Allow a late submission</summary>
                       <p>
                         This action requires a reason and sends the question
                         through its normal lead review.
@@ -950,66 +994,57 @@ export function QuestionBankPage() {
                         Enter at least 10 characters. {lateReason.trim().length}
                         /1000
                       </p>
-                      <button
-                        type="button"
-                        className="secondary-action"
-                        disabled={authorizingLate}
+                      <Button
+                        variant="secondary"
+                        busy={authorizingLate}
                         onClick={() => void allowLateSubmission()}
                       >
-                        {authorizingLate
-                          ? 'Authorizing…'
-                          : 'Authorize and send to lead review'}
-                      </button>
-                    </div>
+                        Allow and send for review
+                      </Button>
+                    </details>
                   )}
                 {canManageSelected && (
-                  <form
-                    className="archive-question-action"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      void archiveQuestion();
-                    }}
-                  >
-                    <h3>Archive question</h3>
-                    <p>
-                      Removes it from portal lists and exports while preserving
-                      audit history. Previous Google Sheets exports are
-                      retained.
-                    </p>
-                    <label className="field">
-                      <span>Reason for archiving</span>
-                      <textarea
-                        rows={3}
-                        maxLength={1000}
-                        value={archiveReason}
-                        onChange={(event) =>
-                          setArchiveReason(event.target.value)
-                        }
-                        aria-describedby="archive-reason-help"
-                      />
-                    </label>
-                    <p id="archive-reason-help" className="field-hint">
-                      Enter at least 10 characters.{' '}
-                      {archiveReason.trim().length}/1000
-                    </p>
-                    <button
-                      type="submit"
-                      className="reject-action"
-                      disabled={archiving}
+                  <details className="manage-action">
+                    <summary>Archive this question</summary>
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void archiveQuestion();
+                      }}
                     >
-                      {archiving ? 'Archiving…' : 'Archive question'}
-                    </button>
-                  </form>
+                      <p>
+                        Removes it from portal lists and exports while
+                        preserving audit history. Previous Google Sheets exports
+                        are retained.
+                      </p>
+                      <label className="field">
+                        <span>Reason for archiving</span>
+                        <textarea
+                          rows={3}
+                          maxLength={1000}
+                          value={archiveReason}
+                          onChange={(event) =>
+                            setArchiveReason(event.target.value)
+                          }
+                          aria-describedby="archive-reason-help"
+                        />
+                      </label>
+                      <p id="archive-reason-help" className="field-hint">
+                        Enter at least 10 characters.{' '}
+                        {archiveReason.trim().length}/1000
+                      </p>
+                      <Button type="submit" variant="danger" busy={archiving}>
+                        Archive question
+                      </Button>
+                    </form>
+                  </details>
                 )}
               </>
             ) : (
               <div className="empty-state">
                 <BookOpenCheck size={28} />
                 <strong>Select a question</strong>
-                <p>
-                  The candidate-facing view will appear here. Private answer and
-                  review material stays out of this view.
-                </p>
+                <p>You’ll see it here as candidates do.</p>
               </div>
             )}
           </section>

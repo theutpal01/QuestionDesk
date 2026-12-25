@@ -2,9 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#fffdf8" />
-    <link rel="icon" href="/icon.png" type="image/png" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f6f7f9" />
+    <link rel="icon" href="/icon-96.png" type="image/png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap"
+    />
     <meta
       name="description"
       content="Author recruitment questions and preview the candidate experience."
@@ -16,7 +25,7 @@
           localStorage.getItem('gdg-theme') === 'dark' ? 'dark' : 'light';
         document.documentElement.dataset.theme = theme;
         document.querySelector('meta[name="theme-color"]').content =
-          theme === 'dark' ? '#17191c' : '#fffdf8';
+          theme === 'dark' ? '#15181d' : '#f6f7f9';
       } catch {
         document.documentElement.dataset.theme = 'light';
       }

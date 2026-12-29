@@ -141,29 +141,47 @@ async function defaultLookup(host: string): Promise<string[]> {
 // connect.lookup runs the resolution that the connection actually uses, and we
 // reject the connection if ANY resolved address is blocked (or none resolve),
 // so check and connect share one resolution.
-function pinnedDispatcher(): Agent {
+//
+// The `resolve` seam is injectable so a test can prove, without a socket or
+// real DNS, that global fetch honors this dispatcher's lookup: a stub resolver
+// returning a blocked IP must make `fetch(..., { dispatcher })` reject.
+export function buildPinnedDispatcher(
+  resolve: (host: string) => Promise<string[]> = defaultLookup,
+): Agent {
   return new Agent({
     connect: {
       lookup: (hostname, options, callback) => {
-        dnsLookup(hostname, { all: true }).then(
+        resolve(hostname).then(
           (addresses) => {
             if (
               addresses.length === 0 ||
-              addresses.some((entry) => isBlockedAddress(entry.address))
+              addresses.some((address) => isBlockedAddress(address))
             ) {
-              callback(new Error('Host resolves to a blocked address.'), '');
+              callback(
+                new RemoteImageError(
+                  'BLOCKED_HOST',
+                  'Host resolves to a blocked address.',
+                ),
+                '',
+              );
               return;
             }
             // Honor whichever shape the caller asked for: the all-addresses
             // array (Happy Eyeballs) or a single vetted address + family.
             if (options.all) {
-              callback(null, addresses);
+              callback(
+                null,
+                addresses.map((address) => ({
+                  address,
+                  family: isIP(address) === 6 ? 6 : 4,
+                })),
+              );
             } else {
               const first = addresses[0]!;
-              callback(null, first.address, first.family);
+              callback(null, first, isIP(first) === 6 ? 6 : 4);
             }
           },
-          (error: NodeJS.ErrnoException) => callback(error, ''),
+          (error: Error) => callback(error, ''),
         );
       },
     },
@@ -239,7 +257,7 @@ export async function fetchRemoteImage(
   // Pin the connection to vetted IPs on the real path only. Injected fetchImpl
   // (tests) does not get a dispatcher, so those paths are unaffected.
   const dispatcher =
-    deps?.fetchImpl === undefined ? pinnedDispatcher() : undefined;
+    deps?.fetchImpl === undefined ? buildPinnedDispatcher() : undefined;
   try {
     // redirect: 'error' makes the default global fetch reject any redirect, so
     // an allowed host cannot 302 to an internal one. The injected fetchImpl in

@@ -6,6 +6,7 @@ import {
   uploadImageToImgBB,
 } from '../dist/image-upload.js';
 import {
+  buildPinnedDispatcher,
   fetchRemoteImage,
   isBlockedAddress,
   RemoteImageError,
@@ -209,6 +210,59 @@ test('validates image signatures and stores uploads on ImgBB with a public CDN U
   assert.equal(url, 'https://i.ibb.co/abc123/question.png');
   assert.equal(sentForm.get('image'), png.toString('base64'));
   assert.equal(sentForm.get('name'), 'gdg-question-image');
+});
+
+// Walk an Error's `cause` chain into one string so we can assert on the block
+// reason regardless of how fetch wraps the underlying connect error.
+function errorChainText(err) {
+  let text = '';
+  let current = err;
+  for (let i = 0; i < 5 && current; i += 1) {
+    if (current.message) text += ` ${current.message}`;
+    current = current.cause;
+  }
+  return text;
+}
+
+// The Important proof: global fetch (its BUNDLED undici) must honor a dispatcher
+// built from the SEPARATELY-INSTALLED undici. A stub resolver returning a
+// blocked IP makes connect.lookup call back an error BEFORE any socket or real
+// DNS, so fetch rejects. If fetch ever ignored the dispatcher, this would pass
+// through (no block) and the test would fail — catching a silent no-op pin.
+test('global fetch honors buildPinnedDispatcher and blocks a resolved bad IP (no socket, no DNS)', async () => {
+  const dispatcher = buildPinnedDispatcher(async () => ['169.254.169.254']);
+  try {
+    await assert.rejects(
+      fetch('https://blocked.invalid/x.png', { dispatcher, redirect: 'error' }),
+      (err) => {
+        assert.ok(
+          /blocked address/i.test(errorChainText(err)),
+          `expected a blocked-host rejection, got chain: ${errorChainText(err)}`,
+        );
+        return true;
+      },
+    );
+  } finally {
+    await dispatcher.destroy();
+  }
+});
+
+test('buildPinnedDispatcher rejects when the resolver returns no addresses', async () => {
+  const dispatcher = buildPinnedDispatcher(async () => []);
+  try {
+    await assert.rejects(
+      fetch('https://empty.invalid/x.png', { dispatcher, redirect: 'error' }),
+      (err) => {
+        assert.ok(
+          /blocked address/i.test(errorChainText(err)),
+          `expected a blocked-host rejection, got chain: ${errorChainText(err)}`,
+        );
+        return true;
+      },
+    );
+  } finally {
+    await dispatcher.destroy();
+  }
 });
 
 test('rejects non-ImgBB or non-HTTPS image URLs returned by the provider', async () => {

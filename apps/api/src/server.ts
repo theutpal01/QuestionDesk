@@ -310,11 +310,19 @@ app.post(
         }
         try {
           const { bytes, mediaType } = await fetchRemoteImage(url);
-          const hostedUrl = await uploadImageToImgBB(
-            bytes,
-            mediaType,
-            imgbbApiKey,
-          );
+          let hostedUrl: string;
+          try {
+            hostedUrl = await uploadImageToImgBB(bytes, mediaType, imgbbApiKey);
+          } catch (uploadError) {
+            // Any upload-side failure (including a generic network throw) is a
+            // provider failure, not a fetch failure. Normalize to
+            // ImgBBRejectedError so the outer catch maps it to
+            // IMAGE_PROVIDER_FAILED; the outer catch stays the backstop so
+            // nothing can still slip through to a 500.
+            throw uploadError instanceof ImgBBRejectedError
+              ? uploadError
+              : new ImgBBRejectedError();
+          }
           response
             .status(201)
             .json({ data: { url: hostedUrl, mediaType, byteSize: bytes.length } });

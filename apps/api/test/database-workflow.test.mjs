@@ -1775,11 +1775,46 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       };
       const author = await seed('author', 'MEMBER');
 
+      // Round 1 subdomains in the same domain, each with its own coverage.
+      const subdomain = async (name) => {
+        const inserted = await pool.query(
+          'INSERT INTO subdomains (domain_id, slug, name) VALUES ($1, $2, $2) RETURNING id',
+          [domainId, `${name}-${slug}`],
+        );
+        const subdomainId = inserted.rows[0].id;
+        await pool.query(
+          "INSERT INTO round_subdomains (round_id, subdomain_id) SELECT id, $1 FROM rounds WHERE code = 'R1'",
+          [subdomainId],
+        );
+        return { id: subdomainId, slug: `${name}-${slug}` };
+      };
+      const grantR1 = (email, role, target) =>
+        pool.query(
+          "INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, $2::user_role, 'R1_SUBDOMAIN', $3, $4)",
+          [sessions.get(email).userId, role, domainId, target.id],
+        );
+      // Submissions need a Round 1 policy.
+      await pool.query(
+        "DELETE FROM contribution_policies WHERE scope_type = 'ROUND' AND round_id = (SELECT id FROM rounds WHERE code = 'R1')",
+      );
+      await pool.query(
+        `INSERT INTO contribution_policies
+           (round_id, scope_type, timezone, min_count, counting_rule, late_submission_rule, revision_after_deadline_rule, created_by)
+         SELECT id, 'ROUND', 'UTC', 0, 'SUBMITTED', 'CLOSE', 'ALLOW', $1 FROM rounds WHERE code = 'R1'`,
+        [adminUserId],
+      );
+      const covered1 = await subdomain('covered');
+      const gap1 = await subdomain('gap');
+      const solo1 = await subdomain('solo');
+      for (const target of [covered1, gap1, solo1])
+        await grantR1(author, 'MEMBER', target);
+
       const created = [];
-      const submit = async () => {
+      const submit = async (target) => {
         const draft = await post(author, '/questions', {
-          round: 'r0',
+          round: target ? 'r1' : 'r0',
           domainSlug: slug,
+          ...(target ? { subdomainSlug: target.slug } : {}),
           content: { ...content, durationSeconds: 120 },
         });
         const draftBody = await json(draft);
@@ -1824,19 +1859,6 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         assert.ok((await issueIds()).includes(uncovered.id));
         assert.equal(await withoutLead(), before + 1);
 
-        await expectError(
-          await post(
-            adminEmail,
-            `/questions/admin/routing-issues/${uncovered.id}/assign`,
-            {
-              expectedRevisionId: uncovered.revisionId,
-              reason: 'Assigning one question is retired.',
-            },
-          ),
-          410,
-          'ROUTING_ASSIGN_RETIRED',
-        );
-
         // A disabled lead is no coverage.
         const lead = await seed('lead', 'DOMAIN_LEAD');
         const setEnabled = (enabled) =>
@@ -1856,10 +1878,57 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         assert.equal(await withoutLead(), before);
         assert.equal(await leadRows(covered.id), 0);
         assert.equal(await leadRows(uncovered.id), 0);
+
+        // The domain has an R0 lead, which does not cover Round 1.
+        const gap = await submit(gap1);
+        assert.equal(gap.routingIssue, true);
+        assert.ok((await issueIds()).includes(gap.id));
+        assert.equal(await withoutLead(), before + 1);
+
+        const r1Lead = await seed('r1-lead', 'MEMBER');
+        await grantR1(r1Lead, 'DOMAIN_LEAD', covered1);
+        const roundOne = await submit(covered1);
+        assert.equal(roundOne.routingIssue, false);
+        assert.ok(!(await issueIds()).includes(roundOne.id));
+        assert.equal(await withoutLead(), before + 1);
+        assert.equal(await leadRows(roundOne.id), 0);
+
+        // A lead cannot review their own question, so it is not covered.
+        await grantR1(author, 'DOMAIN_LEAD', solo1);
+        const own = await submit(solo1);
+        assert.equal(own.routingIssue, true, 'author is the only lead');
+        assert.ok((await issueIds()).includes(own.id));
+        assert.equal(await withoutLead(), before + 2);
+
+        // The same applies to the editor of the current revision.
+        await editAs(
+          roundOne.id,
+          roundOne.revisionId,
+          sessions.get(r1Lead).userId,
+        );
+        assert.ok((await issueIds()).includes(roundOne.id));
+        assert.equal(await withoutLead(), before + 3);
+
+        await expectError(
+          await post(
+            adminEmail,
+            `/questions/admin/routing-issues/${uncovered.id}/assign`,
+            {
+              expectedRevisionId: uncovered.revisionId,
+              reason: 'Assigning one question is retired.',
+            },
+          ),
+          410,
+          'ROUTING_ASSIGN_RETIRED',
+        );
       } finally {
         await pool.query(
           'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[])',
           [created],
+        );
+        await pool.query(
+          'UPDATE subdomains SET enabled = false WHERE domain_id = $1',
+          [domainId],
         );
         await pool.query('UPDATE domains SET enabled = false WHERE id = $1', [
           domainId,

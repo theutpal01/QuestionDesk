@@ -1460,6 +1460,36 @@ test('authenticated draft revision, scoped review, publication, and replacement 
     assert.equal(burst.filter((item) => item.status === 201).length, 60);
     assert.equal(burst.filter((item) => item.status === 429).length, 10);
 
+    // Adds a new current revision made by another user.
+    const editAs = async (questionId, revisionId, editorId) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const edit = await client.query(
+          `INSERT INTO question_revisions (question_id, revision_number, title, prompt_markdown, difficulty,
+             duration_seconds, tags, candidate_payload, private_payload, editor_payload, edit_source, created_by)
+           SELECT question_id, revision_number + 1, title, prompt_markdown, difficulty,
+             duration_seconds, tags, candidate_payload, private_payload, editor_payload, 'ADMIN_CORRECTION', $2
+           FROM question_revisions WHERE id = $1 RETURNING id`,
+          [revisionId, editorId],
+        );
+        await client.query(
+          `INSERT INTO question_options (id, revision_id, ordinal, text_markdown, is_correct)
+           SELECT gen_random_uuid(), $2, ordinal, text_markdown, is_correct
+           FROM question_options WHERE revision_id = $1`,
+          [revisionId, edit.rows[0].id],
+        );
+        await client.query(
+          'UPDATE questions SET current_revision_id = $2 WHERE id = $1',
+          [questionId, edit.rows[0].id],
+        );
+        await client.query('COMMIT');
+        return edit.rows[0].id;
+      } finally {
+        client.release();
+      }
+    };
+
     await test('lead-review visibility follows current role and scope', async () => {
       const otherDomain = await pool.query(
         "SELECT id FROM domains WHERE slug <> 'technical' AND id <> $1 LIMIT 1",
@@ -1548,31 +1578,7 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         const authoredByX = (await pendingLead(leadX, 'r0')).id;
         const editedByX = await pendingLead(author, 'r0');
         // Revisions are immutable, so lead X's edit is a new current revision.
-        const client = await pool.connect();
-        try {
-          await client.query('BEGIN');
-          const edit = await client.query(
-            `INSERT INTO question_revisions (question_id, revision_number, title, prompt_markdown, difficulty,
-               duration_seconds, tags, candidate_payload, private_payload, editor_payload, edit_source, created_by)
-             SELECT question_id, revision_number + 1, title, prompt_markdown, difficulty,
-               duration_seconds, tags, candidate_payload, private_payload, editor_payload, 'ADMIN_CORRECTION', $2
-             FROM question_revisions WHERE id = $1 RETURNING id`,
-            [editedByX.revisionId, id(leadX)],
-          );
-          await client.query(
-            `INSERT INTO question_options (id, revision_id, ordinal, text_markdown, is_correct)
-             SELECT gen_random_uuid(), $2, ordinal, text_markdown, is_correct
-             FROM question_options WHERE revision_id = $1`,
-            [editedByX.revisionId, edit.rows[0].id],
-          );
-          await client.query(
-            'UPDATE questions SET current_revision_id = $2 WHERE id = $1',
-            [editedByX.id, edit.rows[0].id],
-          );
-          await client.query('COMMIT');
-        } finally {
-          client.release();
-        }
+        await editAs(editedByX.id, editedByX.revisionId, id(leadX));
         const rows = await pool.query(
           'SELECT 1 FROM review_assignments WHERE question_id = ANY($1::uuid[])',
           [created],
@@ -1603,6 +1609,143 @@ test('authenticated draft revision, scoped review, publication, and replacement 
             await queueCount(email),
             queue.length,
             `dashboard count of ${email}`,
+          );
+        }
+      } finally {
+        // Admins see every PENDING_LEAD question, so leave none behind.
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[])',
+          [created],
+        );
+      }
+    });
+
+    await test('lead review and question open follow current role and scope', async () => {
+      const otherDomain = await pool.query(
+        "SELECT id FROM domains WHERE slug <> 'technical' LIMIT 1",
+      );
+      const seed = async (
+        name,
+        role,
+        scope,
+        domainId = null,
+        subdomainId = null,
+      ) => {
+        const email = `gate-${name}-${suffix}@example.test`;
+        const userId = await seedUser(email, `Gate ${name}`, 'MEMBER');
+        await pool.query(
+          'INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, $2::user_role, $3::review_scope, $4, $5)',
+          [userId, role, scope, domainId, subdomainId],
+        );
+        return email;
+      };
+      const id = (email) => sessions.get(email).userId;
+      const technicalId = technical.rows[0].id;
+      const author = await seed('author', 'MEMBER', 'R0_GENERAL', technicalId);
+      await pool.query(
+        "INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, 'MEMBER', 'R1_SUBDOMAIN', $2, $3)",
+        [id(author), python.rows[0].domain_id, python.rows[0].id],
+      );
+      // Every reviewer is created after the questions would have been routed.
+      const lead = await seed('lead', 'DOMAIN_LEAD', 'R0_GENERAL', technicalId);
+      const otherLead = await seed(
+        'other-lead',
+        'DOMAIN_LEAD',
+        'R0_GENERAL',
+        otherDomain.rows[0].id,
+      );
+      const gateAdmin = await seed('admin', 'ADMIN', 'NONE');
+      const community = await seed('community', 'COMMUNITY_LEAD', 'NONE');
+
+      const created = [];
+      const pendingLead = async (email, round = 'r0') => {
+        const response = await post(email, '/questions', {
+          round,
+          domainSlug: 'technical',
+          ...(round === 'r1' ? { subdomainSlug: 'python' } : {}),
+          content: { ...content, durationSeconds: 120 },
+        });
+        const body = await json(response);
+        assert.equal(response.status, 201, JSON.stringify(body));
+        created.push(body.data.id);
+        // Set the status directly so that no review_assignments row exists.
+        await pool.query(
+          "UPDATE questions SET status = 'PENDING_LEAD' WHERE id = $1",
+          [body.data.id],
+        );
+        return body.data;
+      };
+      const readStatuses = async (email, questionId) => [
+        (await requestAs(email, `/questions/${questionId}`)).status,
+        (await requestAs(email, `/questions/${questionId}/history`)).status,
+      ];
+      const approveLead = async (email, question) => {
+        const response = await review(
+          email,
+          question.id,
+          'lead',
+          question.revisionId,
+        );
+        const body = await json(response);
+        assert.equal(response.status, 200, JSON.stringify(body));
+        assert.equal(body.data.status, 'PENDING_ADMIN');
+        const record = await pool.query(
+          'SELECT status FROM questions WHERE id = $1',
+          [question.id],
+        );
+        assert.equal(record.rows[0].status, 'PENDING_ADMIN');
+      };
+      const refused = async (email, question) => {
+        await expectError(
+          await review(email, question.id, 'lead', question.revisionId),
+          403,
+          'REVIEW_SCOPE_FORBIDDEN',
+        );
+        assert.deepEqual(await readStatuses(email, question.id), [404, 404]);
+      };
+
+      try {
+        const byLead = await pendingLead(author);
+        const byAdmin = await pendingLead(author);
+        const byCommunity = await pendingLead(author);
+        const roundOne = await pendingLead(author, 'r1');
+        const editedByLead = await pendingLead(author);
+        const editedRevisionId = await editAs(
+          editedByLead.id,
+          editedByLead.revisionId,
+          id(lead),
+        );
+        const rows = await pool.query(
+          'SELECT 1 FROM review_assignments WHERE question_id = ANY($1::uuid[])',
+          [created],
+        );
+        assert.equal(rows.rowCount, 0);
+
+        assert.deepEqual(await readStatuses(lead, byLead.id), [200, 200]);
+        await refused(otherLead, byLead);
+        // An R0 lead has no access to an R1 question in the same domain.
+        await refused(lead, roundOne);
+        // The current editor can neither open nor review their own edit.
+        await expectError(
+          await review(lead, editedByLead.id, 'lead', editedRevisionId),
+          403,
+          'SELF_REVIEW_FORBIDDEN',
+        );
+        assert.deepEqual(await readStatuses(lead, editedByLead.id), [404, 404]);
+
+        await approveLead(lead, byLead);
+        assert.deepEqual(await readStatuses(lead, byLead.id), [404, 404]);
+
+        for (const [email, question] of [
+          [gateAdmin, byAdmin],
+          [community, byCommunity],
+        ]) {
+          assert.deepEqual(await readStatuses(email, question.id), [200, 200]);
+          await approveLead(email, question);
+          await expectError(
+            await review(email, question.id, 'admin', question.revisionId),
+            403,
+            'SECOND_REVIEWER_REQUIRED',
           );
         }
       } finally {

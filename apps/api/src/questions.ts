@@ -1582,15 +1582,12 @@ async function handleReview(
             'REVIEW_STAGE_CLOSED',
             'This question is no longer waiting for lead review.',
           );
-        const assignment = await client.query(
-          `SELECT 1 FROM review_assignments x
-           JOIN questions q ON q.id = x.question_id
-           JOIN role_assignments ra ON ra.user_id = x.reviewer_id AND ra.role = 'DOMAIN_LEAD' AND ra.scope = x.scope
-             AND ((x.scope = 'R0_GENERAL' AND ra.domain_id = q.domain_id) OR (x.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = x.subdomain_id))
-           WHERE x.question_id = $1 AND x.revision_id = $2 AND x.stage = 'LEAD' AND x.reviewer_id = $3 AND x.completed_at IS NULL`,
-          [question.id, expectedRevisionId, auth.userId],
+        const eligible = await client.query(
+          `SELECT 1 FROM questions q JOIN rounds rd ON rd.id = q.round_id
+           WHERE q.id = $1 AND ${leadRoleScopeMatch('$2')}`,
+          [question.id, auth.userId],
         );
-        if (!assignment.rowCount)
+        if (!eligible.rowCount)
           throw new ApiFailure(
             403,
             'REVIEW_SCOPE_FORBIDDEN',
@@ -2241,13 +2238,8 @@ async function getReadableQuestion(
      WHERE q.id = $1 AND q.deleted_at IS NULL
        AND (q.status NOT IN ('DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN') OR q.author_id = $2)
        AND (
-       q.author_id = $2 OR $3::boolean OR EXISTS (
-         SELECT 1 FROM review_assignments x JOIN role_assignments ra
-           ON ra.user_id = x.reviewer_id AND ra.role = 'DOMAIN_LEAD' AND ra.scope = x.scope
-               AND ((x.scope = 'R0_GENERAL' AND ra.domain_id = q.domain_id) OR (x.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = x.subdomain_id))
-         WHERE x.question_id = q.id AND x.revision_id = q.current_revision_id AND x.reviewer_id = $2
-           AND x.stage = 'LEAD' AND x.completed_at IS NULL
-       )
+       q.author_id = $2 OR $3::boolean OR
+       (q.status = 'PENDING_LEAD' AND r.created_by <> $2 AND ${leadRoleScopeMatch('$2')})
      )`,
     [id, auth.userId, isAdmin(auth)],
   );

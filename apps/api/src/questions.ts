@@ -12,13 +12,11 @@ import {
 } from '@gdg/shared';
 import { z } from 'zod';
 import { inTransaction, query } from './db.js';
-import { leadRoleScopeMatch } from './review-visibility.js';
 import {
-  allowedEmailDomains,
-  rateLimit,
-  requireAuth,
-  type AuthContext,
-} from './auth.js';
+  eligibleDomainLeadExists,
+  leadRoleScopeMatch,
+} from './review-visibility.js';
+import { rateLimit, requireAuth, type AuthContext } from './auth.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -1417,75 +1415,16 @@ router.post('/:id/admin-review', async (request, response) =>
   handleReview(request, response, 'ADMIN'),
 );
 
-router.post('/admin/routing-issues/:id/assign', async (request, response) => {
-  if (!isAdmin(request.auth!))
-    return sendError(
-      response,
-      403,
-      'ADMIN_REQUIRED',
-      'Administrator access is required.',
-    );
-  const parsed = z
-    .object({
-      expectedRevisionId: z.uuid(),
-      reason: z.string().trim().min(10).max(1000),
-    })
-    .safeParse(request.body);
-  if (!parsed.success) return validationError(response, parsed.error);
-  try {
-    const result = await inTransaction(async (client) => {
-      const selected = await client.query<{
-        id: string;
-        author_id: string;
-        round_id: string;
-        round: string;
-        domain_id: string;
-        subdomain_id: string | null;
-        status: string;
-        current_revision_id: string | null;
-      }>(
-        `SELECT q.*, rd.code AS round FROM questions q JOIN rounds rd ON rd.id = q.round_id WHERE q.id = $1 AND q.deleted_at IS NULL FOR UPDATE OF q`,
-        [request.params.id],
-      );
-      const question = selected.rows[0];
-      if (!question)
-        throw new ApiFailure(404, 'QUESTION_NOT_FOUND', 'Question not found.');
-      if (
-        question.status !== 'PENDING_LEAD' ||
-        question.current_revision_id !== parsed.data.expectedRevisionId
-      )
-        throw new ApiFailure(
-          409,
-          'ROUTING_ISSUE_STALE',
-          'Reload the routing issue before assigning it.',
-        );
-      const outstanding = await client.query(
-        `SELECT 1 FROM review_assignments WHERE question_id = $1 AND revision_id = $2 AND stage = 'LEAD' AND completed_at IS NULL LIMIT 1`,
-        [question.id, question.current_revision_id],
-      );
-      if (outstanding.rowCount)
-        throw new ApiFailure(
-          409,
-          'ROUTING_ALREADY_ASSIGNED',
-          'This question already has an active lead assignment.',
-        );
-      return routeToLeadReview(
-        client,
-        question,
-        request.auth!,
-        'QUESTION_ROUTED_BY_ADMIN',
-        { reason: parsed.data.reason },
-      );
-    });
-    response.json({ data: result });
-  } catch (error) {
-    sendPersistenceError(
-      response,
-      error,
-      'The question could not be routed to an eligible lead.',
-    );
-  }
-});
+// Retired: lead review follows current role and scope, so there is nothing to
+// assign per question.
+router.post('/admin/routing-issues/:id/assign', (_request, response) =>
+  sendError(
+    response,
+    410,
+    'ROUTING_ASSIGN_RETIRED',
+    'Assigning individual questions is no longer needed — grant a domain-lead role for the scope instead.',
+  ),
+);
 
 router.get('/admin/routing-issues', async (request, response) => {
   if (!isAdmin(request.auth!))
@@ -1500,10 +1439,8 @@ router.get('/admin/routing-issues', async (request, response) => {
       `SELECT q.id, rd.code AS round, r.title, q.status, q.current_revision_id AS revision_id, q.updated_at
        FROM questions q JOIN rounds rd ON rd.id = q.round_id
        JOIN question_revisions r ON r.id = q.current_revision_id
-       WHERE q.status = 'PENDING_LEAD' AND NOT EXISTS (
-         SELECT 1 FROM review_assignments ra WHERE ra.question_id = q.id AND ra.revision_id = q.current_revision_id
-           AND ra.stage = 'LEAD' AND ra.completed_at IS NULL
-       ) ORDER BY q.updated_at`,
+       WHERE q.status = 'PENDING_LEAD' AND NOT ${eligibleDomainLeadExists()}
+       ORDER BY q.updated_at`,
     );
     response.json({ data: result.rows });
   } catch {
@@ -2133,51 +2070,29 @@ async function routeToLeadReview(
   auditAction: string,
   details: Record<string, unknown>,
 ) {
-  const leads = await client.query<{ user_id: string }>(
-    `SELECT DISTINCT ra.user_id FROM role_assignments ra
-     JOIN users u ON u.id = ra.user_id AND u.enabled = true
-     WHERE (EXISTS (SELECT 1 FROM membership_allowlist al WHERE al.email = u.email_normalized AND al.enabled = true)
-       OR split_part(u.email_normalized, '@', 2) = ANY($5::text[]))
-       AND ra.role = 'DOMAIN_LEAD' AND
-       (($1 = 'R0' AND ra.scope = 'R0_GENERAL' AND ra.domain_id = $2) OR ($1 = 'R1' AND ra.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = $3))
-       AND ra.user_id <> $4
-       AND ra.user_id IS DISTINCT FROM (SELECT created_by FROM question_revisions WHERE id = $6)`,
-    [
-      question.round,
-      question.domain_id,
-      question.subdomain_id,
-      question.author_id,
-      allowedEmailDomains(),
-      question.current_revision_id,
-    ],
-  );
   await client.query(
     `UPDATE questions SET status = 'PENDING_LEAD', updated_at = now() WHERE id = $1`,
     [question.id],
   );
-  for (const lead of leads.rows)
-    await client.query(
-      `INSERT INTO review_assignments (question_id, revision_id, stage, reviewer_id, scope, subdomain_id)
-     VALUES ($1, $2, 'LEAD', $3, $4::review_scope, $5) ON CONFLICT DO NOTHING`,
-      [
-        question.id,
-        question.current_revision_id,
-        lead.user_id,
-        question.round === 'R0' ? 'R0_GENERAL' : 'R1_SUBDOMAIN',
-        question.subdomain_id,
-      ],
-    );
+  const coverage = await client.query<{ covered: boolean }>(
+    `SELECT ${eligibleDomainLeadExists()} AS covered
+     FROM questions q JOIN rounds rd ON rd.id = q.round_id WHERE q.id = $1`,
+    [question.id],
+  );
+  const routingIssue = !coverage.rows[0]?.covered;
+  // A presence flag (0 or 1), not a head count.
+  const eligibleLeadCount = routingIssue ? 0 : 1;
   await recordAudit(client, auth.userId, auditAction, 'QUESTION', question.id, {
     revisionId: question.current_revision_id,
-    eligibleLeadCount: leads.rowCount ?? 0,
-    routingIssue: leads.rowCount === 0,
+    eligibleLeadCount,
+    routingIssue,
     ...details,
   });
   return {
     id: question.id,
     status: 'PENDING_LEAD',
-    eligibleLeadCount: leads.rowCount ?? 0,
-    routingIssue: leads.rowCount === 0,
+    eligibleLeadCount,
+    routingIssue,
     ...details,
   };
 }

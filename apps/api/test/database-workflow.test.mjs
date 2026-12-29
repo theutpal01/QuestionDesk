@@ -1756,6 +1756,116 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         );
       }
     });
+    await test('lead coverage follows role grants and submission writes no lead rows', async () => {
+      // A fresh domain so that no lead seeded elsewhere covers it.
+      const slug = `coverage-${randomUUID()}`;
+      const domain = await pool.query(
+        "INSERT INTO domains (slug, name, category) VALUES ($1, 'Coverage Gap', 'TECHNICAL') RETURNING id",
+        [slug],
+      );
+      const domainId = domain.rows[0].id;
+      const seed = async (name, role) => {
+        const email = `coverage-${name}-${suffix}@example.test`;
+        const userId = await seedUser(email, `Coverage ${name}`, 'MEMBER');
+        await pool.query(
+          "INSERT INTO role_assignments (user_id, role, scope, domain_id) VALUES ($1, $2::user_role, 'R0_GENERAL', $3)",
+          [userId, role, domainId],
+        );
+        return email;
+      };
+      const author = await seed('author', 'MEMBER');
+
+      const created = [];
+      const submit = async () => {
+        const draft = await post(author, '/questions', {
+          round: 'r0',
+          domainSlug: slug,
+          content: { ...content, durationSeconds: 120 },
+        });
+        const draftBody = await json(draft);
+        assert.equal(draft.status, 201, JSON.stringify(draftBody));
+        const { id, revisionId } = draftBody.data;
+        created.push(id);
+        const response = await post(author, `/questions/${id}/submit`, {
+          expectedVersion: 1,
+        });
+        const body = await json(response);
+        assert.equal(response.status, 200, JSON.stringify(body));
+        const record = await pool.query(
+          'SELECT status FROM questions WHERE id = $1',
+          [id],
+        );
+        assert.equal(record.rows[0].status, 'PENDING_LEAD');
+        return { id, revisionId, routingIssue: body.data.routingIssue };
+      };
+      const issueIds = async () => {
+        const response = await requestAs(
+          adminEmail,
+          '/questions/admin/routing-issues',
+        );
+        assert.equal(response.status, 200);
+        return (await json(response)).data.map((item) => item.id);
+      };
+      const withoutLead = async () =>
+        (await json(await requestAs(adminEmail, '/admin/dashboard'))).data
+          .questionsWithoutLead;
+      const leadRows = async (questionId) =>
+        (
+          await pool.query(
+            "SELECT count(*)::int AS count FROM review_assignments WHERE question_id = $1 AND stage = 'LEAD'",
+            [questionId],
+          )
+        ).rows[0].count;
+
+      try {
+        const before = await withoutLead();
+        const uncovered = await submit();
+        assert.equal(uncovered.routingIssue, true);
+        assert.ok((await issueIds()).includes(uncovered.id));
+        assert.equal(await withoutLead(), before + 1);
+
+        await expectError(
+          await post(
+            adminEmail,
+            `/questions/admin/routing-issues/${uncovered.id}/assign`,
+            {
+              expectedRevisionId: uncovered.revisionId,
+              reason: 'Assigning one question is retired.',
+            },
+          ),
+          410,
+          'ROUTING_ASSIGN_RETIRED',
+        );
+
+        // A disabled lead is no coverage.
+        const lead = await seed('lead', 'DOMAIN_LEAD');
+        const setEnabled = (enabled) =>
+          pool.query('UPDATE users SET enabled = $2 WHERE id = $1', [
+            sessions.get(lead).userId,
+            enabled,
+          ]);
+        await setEnabled(false);
+        assert.ok((await issueIds()).includes(uncovered.id));
+        await setEnabled(true);
+        assert.ok(!(await issueIds()).includes(uncovered.id));
+        assert.equal(await withoutLead(), before);
+
+        const covered = await submit();
+        assert.equal(covered.routingIssue, false);
+        assert.ok(!(await issueIds()).includes(covered.id));
+        assert.equal(await withoutLead(), before);
+        assert.equal(await leadRows(covered.id), 0);
+        assert.equal(await leadRows(uncovered.id), 0);
+      } finally {
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[])',
+          [created],
+        );
+        await pool.query('UPDATE domains SET enabled = false WHERE id = $1', [
+          domainId,
+        ]);
+      }
+    });
   } finally {
     if (server.exitCode === null) {
       server.kill('SIGTERM');

@@ -13,3 +13,18 @@ export function leadRoleScopeMatch(
       (${rd}.code = 'R0' AND ra.scope = 'R0_GENERAL' AND ra.domain_id = ${q}.domain_id) OR
       (${rd}.code = 'R1' AND ra.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = ${q}.subdomain_id)))))`;
 }
+
+/**
+ * SQL fragment that is true when at least one enabled domain lead covers the
+ * question aliased `q`, with its round aliased `rd`. Admins and community leads
+ * are deliberately not counted, so scopes without a domain lead stay visible.
+ */
+export function eligibleDomainLeadExists({
+  q = 'q',
+  rd = 'rd',
+}: { q?: string; rd?: string } = {}): string {
+  return `EXISTS (SELECT 1 FROM role_assignments ra JOIN users u ON u.id = ra.user_id AND u.enabled
+    WHERE ra.role = 'DOMAIN_LEAD' AND (
+      (${rd}.code = 'R0' AND ra.scope = 'R0_GENERAL' AND ra.domain_id = ${q}.domain_id) OR
+      (${rd}.code = 'R1' AND ra.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = ${q}.subdomain_id)))`;
+}

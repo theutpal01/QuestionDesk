@@ -97,8 +97,14 @@ export function parseMarkdown(markdown: string): MarkdownBlock[] {
 
 function parseInline(value: string): MarkdownInline[] {
   const nodes: MarkdownInline[] = [];
+  // Emphasis runs must be "flanking": a delimiter cannot open directly before
+  // whitespace or close directly after it (so `2 * 3 and 4 * 5` stays literal),
+  // and `_`/`__` additionally cannot sit inside a word (so `my_variable_name`
+  // keeps its underscores). `*`/`**` intra-word emphasis is allowed, matching
+  // CommonMark. Capture-group order is unchanged: 1 link text, 2 href,
+  // 3 `**`, 4 `__`, 5 `~~`, 6 `*`, 7 `_`, 8 code.
   const token =
-    /\[([^\]]+)\]\(([^\s)]+)(?:\s+"[^"]*")?\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*\n]+)\*|_([^_\n]+)_|`([^`]+)`|\n/g;
+    /\[([^\]]+)\]\(([^\s)]+)(?:\s+"[^"]*")?\)|\*\*(?!\s)([^*]+?)(?<!\s)\*\*|(?<!\w)__(?!\s)([^_]+?)(?<!\s)__(?!\w)|~~([^~]+)~~|\*(?!\s)([^*\n]+?)(?<!\s)\*|(?<!\w)_(?!\s)([^_\n]+?)(?<!\s)_(?!\w)|`([^`]+)`|\n/g;
   let offset = 0;
   for (const match of value.matchAll(token)) {
     const start = match.index!;

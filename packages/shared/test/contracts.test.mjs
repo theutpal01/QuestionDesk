@@ -250,6 +250,44 @@ test('candidate Markdown renders common structure while keeping raw HTML inert a
   assert.ok(!blocks[3].children.some((node) => node.type === 'link'));
 });
 
+test('Markdown emphasis obeys flanking rules so identifiers and stray asterisks stay literal', () => {
+  const textOf = (nodes) =>
+    nodes
+      .map((node) =>
+        node.type === 'text'
+          ? node.value
+          : node.children
+            ? textOf(node.children)
+            : node.type === 'code'
+              ? node.value
+              : '',
+      )
+      .join('');
+  const hasType = (nodes, type) =>
+    nodes.some(
+      (node) =>
+        node.type === type ||
+        (node.children && hasType(node.children, type)),
+    );
+
+  // Underscores inside a word are literal, not emphasis.
+  const idBlocks = parseMarkdown('Set MAX_RETRY_COUNT and user_id here');
+  assert.equal(hasType(idBlocks[0].children, 'emphasis'), false);
+  assert.equal(textOf(idBlocks[0].children), 'Set MAX_RETRY_COUNT and user_id here');
+
+  // A pair of stray asterisks around spaces does not become emphasis.
+  const mathBlocks = parseMarkdown('Use 2 * 3 and 4 * 5 here');
+  assert.equal(hasType(mathBlocks[0].children, 'emphasis'), false);
+  assert.equal(textOf(mathBlocks[0].children), 'Use 2 * 3 and 4 * 5 here');
+
+  // Genuine emphasis still works.
+  const emBlocks = parseMarkdown('This is _really_ and *very* and __bold__ text');
+  assert.equal(hasType(emBlocks[0].children, 'emphasis'), true);
+  assert.equal(hasType(emBlocks[0].children, 'strong'), true);
+  const really = emBlocks[0].children.find((node) => node.type === 'emphasis');
+  assert.equal(textOf([really]), 'really');
+});
+
 test('approved-bank CSV and XLSX preserve Markdown and image links without exporting private fields or spreadsheet formulas', () => {
   const candidate = candidateQuestionSchema.parse({
     type: 'mcq',

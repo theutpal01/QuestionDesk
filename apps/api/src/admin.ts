@@ -175,8 +175,11 @@ router.get('/dashboard', async (_request, response) => {
       query(
         `SELECT status::text AS status, count(*)::int AS count FROM questions WHERE deleted_at IS NULL GROUP BY status`,
       ),
-      query(`SELECT count(*)::int AS count FROM questions q JOIN rounds rd ON rd.id = q.round_id
-        WHERE q.status = 'PENDING_LEAD' AND NOT ${eligibleDomainLeadExists()}`),
+      query(
+        `SELECT count(*)::int AS count FROM questions q JOIN rounds rd ON rd.id = q.round_id
+        WHERE q.deleted_at IS NULL AND q.status = 'PENDING_LEAD' AND NOT ${eligibleDomainLeadExists('$1')}`,
+        [allowedEmailDomains()],
+      ),
       query(
         `SELECT count(*)::int AS count FROM sheet_sync_jobs WHERE status = 'FAILED'`,
       ),

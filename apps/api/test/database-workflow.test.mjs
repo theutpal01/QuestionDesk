@@ -1935,6 +1935,116 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         ]);
       }
     });
+    // A fresh R0 domain with its own author, for routing-issue checks.
+    const routingScope = async (name) => {
+      const slug = `${name}-${randomUUID()}`;
+      const inserted = await pool.query(
+        "INSERT INTO domains (slug, name, category) VALUES ($1, 'Routing Check', 'TECHNICAL') RETURNING id",
+        [slug],
+      );
+      const domainId = inserted.rows[0].id;
+      const seed = async (who, role, host = 'example.test') => {
+        const email = `${name}-${who}-${suffix}@${host}`;
+        const userId = await seedUser(email, `${name} ${who}`, 'MEMBER');
+        await pool.query(
+          "INSERT INTO role_assignments (user_id, role, scope, domain_id) VALUES ($1, $2::user_role, 'R0_GENERAL', $3)",
+          [userId, role, domainId],
+        );
+        return email;
+      };
+      const author = await seed('author', 'MEMBER');
+      const created = [];
+      const submit = async () => {
+        const draft = await post(author, '/questions', {
+          round: 'r0',
+          domainSlug: slug,
+          content: { ...content, durationSeconds: 120 },
+        });
+        const draftBody = await json(draft);
+        assert.equal(draft.status, 201, JSON.stringify(draftBody));
+        const { id } = draftBody.data;
+        created.push(id);
+        const response = await post(author, `/questions/${id}/submit`, {
+          expectedVersion: 1,
+        });
+        const body = await json(response);
+        assert.equal(response.status, 200, JSON.stringify(body));
+        return { id, routingIssue: body.data.routingIssue };
+      };
+      const cleanUp = async () => {
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+          [created],
+        );
+        await pool.query('UPDATE domains SET enabled = false WHERE id = $1', [
+          domainId,
+        ]);
+      };
+      return { seed, submit, cleanUp };
+    };
+    const listed = async (id) => {
+      const response = await requestAs(
+        adminEmail,
+        '/questions/admin/routing-issues',
+      );
+      assert.equal(response.status, 200);
+      return (await json(response)).data.some((item) => item.id === id);
+    };
+    const uncoveredCount = async () =>
+      (await json(await requestAs(adminEmail, '/admin/dashboard'))).data
+        .questionsWithoutLead;
+
+    await test('archived questions are not routing issues', async () => {
+      const scope = await routingScope('archived');
+      try {
+        const before = await uncoveredCount();
+        const question = await scope.submit();
+        assert.equal(await listed(question.id), true);
+        assert.equal(await uncoveredCount(), before + 1);
+        const archived = await post(
+          adminEmail,
+          `/questions/${question.id}/archive`,
+          { reason: 'Withdrawn while waiting for a lead.' },
+        );
+        assert.equal(archived.status, 200);
+        assert.equal(await listed(question.id), false, 'archived is listed');
+        assert.equal(await uncoveredCount(), before);
+      } finally {
+        await scope.cleanUp();
+      }
+    });
+
+    await test('a lead who cannot sign in gives no coverage', async () => {
+      const scope = await routingScope('signin');
+      const disallow = (email) =>
+        pool.query(
+          'UPDATE membership_allowlist SET enabled = false WHERE email = $1',
+          [email],
+        );
+      try {
+        // Outside the allowed domains, so only the allowlist lets them in.
+        const lead = await scope.seed('lead', 'DOMAIN_LEAD', 'outside.test');
+        const before = await uncoveredCount();
+        const question = await scope.submit();
+        assert.equal(question.routingIssue, false);
+        assert.equal(await listed(question.id), false);
+
+        await disallow(lead);
+        assert.equal((await requestAs(lead, '/auth/me')).status, 401);
+        assert.equal(await listed(question.id), true, 'gap is not listed');
+        assert.equal(await uncoveredCount(), before + 1);
+        assert.equal((await scope.submit()).routingIssue, true);
+
+        // An allowed email domain is enough without an allowlist entry.
+        const domainLead = await scope.seed('domain-lead', 'DOMAIN_LEAD');
+        await disallow(domainLead);
+        assert.equal((await requestAs(domainLead, '/auth/me')).status, 200);
+        assert.equal(await listed(question.id), false);
+        assert.equal(await uncoveredCount(), before);
+      } finally {
+        await scope.cleanUp();
+      }
+    });
   } finally {
     if (server.exitCode === null) {
       server.kill('SIGTERM');

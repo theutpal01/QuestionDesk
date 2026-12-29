@@ -16,7 +16,12 @@ import {
   eligibleDomainLeadExists,
   leadRoleScopeMatch,
 } from './review-visibility.js';
-import { rateLimit, requireAuth, type AuthContext } from './auth.js';
+import {
+  allowedEmailDomains,
+  rateLimit,
+  requireAuth,
+  type AuthContext,
+} from './auth.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -1439,8 +1444,9 @@ router.get('/admin/routing-issues', async (request, response) => {
       `SELECT q.id, rd.code AS round, r.title, q.status, q.current_revision_id AS revision_id, q.updated_at
        FROM questions q JOIN rounds rd ON rd.id = q.round_id
        JOIN question_revisions r ON r.id = q.current_revision_id
-       WHERE q.status = 'PENDING_LEAD' AND NOT ${eligibleDomainLeadExists()}
+       WHERE q.deleted_at IS NULL AND q.status = 'PENDING_LEAD' AND NOT ${eligibleDomainLeadExists('$1')}
        ORDER BY q.updated_at`,
+      [allowedEmailDomains()],
     );
     response.json({ data: result.rows });
   } catch {
@@ -2075,9 +2081,9 @@ async function routeToLeadReview(
     [question.id],
   );
   const coverage = await client.query<{ covered: boolean }>(
-    `SELECT ${eligibleDomainLeadExists()} AS covered
+    `SELECT ${eligibleDomainLeadExists('$2')} AS covered
      FROM questions q JOIN rounds rd ON rd.id = q.round_id WHERE q.id = $1`,
-    [question.id],
+    [question.id, allowedEmailDomains()],
   );
   const routingIssue = !coverage.rows[0]?.covered;
   // A presence flag (0 or 1), not a head count.

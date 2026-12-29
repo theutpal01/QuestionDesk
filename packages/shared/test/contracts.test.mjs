@@ -345,6 +345,27 @@ test('collectImageUrls extracts every image reference in order', () => {
   assert.deepEqual(collectImageUrls('no images! [here](https://x.test)'), []);
 });
 
+test('collectImageUrls ignores image syntax that renders as code', () => {
+  const source = [
+    'Real ![real](https://i.ibb.co/real.png) and `![x](https://evil.test/x.png)`',
+    '',
+    '```',
+    '![x](https://evil.test/x.png)',
+    '```',
+  ].join('\n');
+  assert.deepEqual(collectImageUrls(source), [
+    { alt: 'real', href: 'https://i.ibb.co/real.png' },
+  ]);
+
+  // Images nested in headings, quotes, lists and formatting are all found.
+  assert.deepEqual(
+    collectImageUrls(
+      '# ![h](https://a.test/h)\n> **![q](https://a.test/q)**\n\n- _![l](https://a.test/l)_',
+    ).map((image) => image.alt),
+    ['h', 'q', 'l'],
+  );
+});
+
 test('approved-bank CSV and XLSX preserve Markdown and image links without exporting private fields or spreadsheet formulas', () => {
   const candidate = candidateQuestionSchema.parse({
     type: 'mcq',

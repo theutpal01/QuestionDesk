@@ -172,12 +172,24 @@ export function safeImageHref(url: string): string | null {
   }
 }
 
-/** Every image reference in the Markdown source, in order, unvalidated. */
+/**
+ * Every image the Markdown renders, in document order, with unvalidated hrefs.
+ * Image syntax inside code is not an image, so it is not collected.
+ */
 export function collectImageUrls(
   markdown: string,
 ): { alt: string; href: string }[] {
-  return Array.from(
-    markdown.matchAll(new RegExp(imagePattern, 'g')),
-    (match) => ({ alt: match[1]!, href: match[2]! }),
-  );
+  const images: { alt: string; href: string }[] = [];
+  const visit = (nodes: MarkdownInline[]) => {
+    for (const node of nodes) {
+      if (node.type === 'image')
+        images.push({ alt: node.alt, href: node.href });
+      else if ('children' in node) visit(node.children);
+    }
+  };
+  for (const block of parseMarkdown(markdown)) {
+    if (block.type === 'list') block.items.forEach(visit);
+    else if ('children' in block) visit(block.children);
+  }
+  return images;
 }

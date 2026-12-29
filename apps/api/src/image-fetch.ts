@@ -1,0 +1,214 @@
+import { isIP } from 'node:net';
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { hasImageSignature } from './image-upload.js';
+
+const MAX_BYTES = 5 * 1024 * 1024;
+
+const ALLOWED_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+type AllowedMediaType = (typeof ALLOWED_MEDIA_TYPES)[number];
+
+export class RemoteImageError extends Error {
+  readonly code: 'BAD_URL' | 'BLOCKED_HOST' | 'TOO_LARGE' | 'NOT_IMAGE';
+
+  constructor(code: RemoteImageError['code'], message: string) {
+    super(message);
+    this.name = 'RemoteImageError';
+    this.code = code;
+  }
+}
+
+function isBlockedIPv4(octets: readonly number[]): boolean {
+  const [a, b] = octets;
+  if (a === undefined || b === undefined) return true;
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 10) return true; // 10.0.0.0/8 private
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 private
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 private
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local (incl. metadata)
+  if (a === 0) return true; // 0.0.0.0/8 "this" network
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  return false;
+}
+
+function parseIPv4(ip: string): number[] | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const value = Number(part);
+    if (value > 255) return null;
+    octets.push(value);
+  }
+  return octets;
+}
+
+// Expand an IPv6 string (with optional embedded IPv4) to 16 bytes.
+function parseIPv6(ip: string): number[] | null {
+  let text = ip;
+  const zone = text.indexOf('%');
+  if (zone !== -1) text = text.slice(0, zone); // strip scope id
+
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+
+  const toGroups = (segment: string): number[] | null => {
+    if (segment === '') return [];
+    const groups: number[] = [];
+    const pieces = segment.split(':');
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      if (piece === undefined) return null;
+      if (piece.includes('.')) {
+        // Embedded IPv4 (only valid as the final piece).
+        if (i !== pieces.length - 1) return null;
+        const v4 = parseIPv4(piece);
+        if (v4 === null) return null;
+        groups.push((v4[0]! << 8) | v4[1]!);
+        groups.push((v4[2]! << 8) | v4[3]!);
+      } else {
+        if (!/^[0-9a-fA-F]{1,4}$/.test(piece)) return null;
+        groups.push(parseInt(piece, 16));
+      }
+    }
+    return groups;
+  };
+
+  let groups: number[];
+  if (halves.length === 2) {
+    const head = toGroups(halves[0]!);
+    const tail = toGroups(halves[1]!);
+    if (head === null || tail === null) return null;
+    const missing = 8 - head.length - tail.length;
+    if (missing < 0) return null;
+    groups = [...head, ...new Array<number>(missing).fill(0), ...tail];
+  } else {
+    const all = toGroups(text);
+    if (all === null) return null;
+    groups = all;
+  }
+  if (groups.length !== 8) return null;
+
+  const bytes: number[] = [];
+  for (const group of groups) {
+    bytes.push((group >> 8) & 0xff, group & 0xff);
+  }
+  return bytes;
+}
+
+export function isBlockedAddress(ip: string): boolean {
+  const kind = isIP(ip);
+  if (kind === 4) {
+    const octets = parseIPv4(ip);
+    // Fail closed: an address we cannot parse is treated as blocked.
+    return octets === null ? true : isBlockedIPv4(octets);
+  }
+  if (kind === 6) {
+    const bytes = parseIPv6(ip);
+    if (bytes === null) return true; // fail closed
+
+    const allZeroUpTo = (end: number): boolean =>
+      bytes.slice(0, end).every((b) => b === 0);
+
+    // ::  (unspecified)
+    if (bytes.every((b) => b === 0)) return true;
+    // ::1 (loopback)
+    if (allZeroUpTo(15) && bytes[15] === 1) return true;
+    // IPv4-mapped ::ffff:a.b.c.d  -> evaluate the embedded IPv4
+    if (allZeroUpTo(10) && bytes[10] === 0xff && bytes[11] === 0xff) {
+      return isBlockedIPv4([bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!]);
+    }
+    // fc00::/7 (unique-local)
+    if ((bytes[0]! & 0xfe) === 0xfc) return true;
+    // fe80::/10 (link-local)
+    if (bytes[0] === 0xfe && (bytes[1]! & 0xc0) === 0x80) return true;
+    return false;
+  }
+  // Not a recognizable IP literal: fail closed.
+  return true;
+}
+
+async function defaultLookup(host: string): Promise<string[]> {
+  const results = await dnsLookup(host, { all: true });
+  return results.map((entry) => entry.address);
+}
+
+function toAllowedMediaType(contentType: string | null): AllowedMediaType | null {
+  if (contentType === null) return null;
+  const value = contentType.split(';')[0]?.trim().toLowerCase();
+  return ALLOWED_MEDIA_TYPES.find((type) => type === value) ?? null;
+}
+
+async function readCapped(response: Response): Promise<Buffer> {
+  const body = response.body;
+  if (body === null) {
+    throw new RemoteImageError('NOT_IMAGE', 'Response had no body.');
+  }
+  const reader = body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value === undefined) continue;
+    total += value.byteLength;
+    if (total > MAX_BYTES) {
+      await reader.cancel();
+      throw new RemoteImageError(
+        'TOO_LARGE',
+        `Remote image exceeds the ${MAX_BYTES}-byte limit.`,
+      );
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+export async function fetchRemoteImage(
+  url: string,
+  deps?: { fetchImpl?: typeof fetch; lookup?: (host: string) => Promise<string[]> },
+): Promise<{ bytes: Buffer; mediaType: AllowedMediaType }> {
+  const fetchImpl = deps?.fetchImpl ?? fetch;
+  const lookup = deps?.lookup ?? defaultLookup;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new RemoteImageError('BAD_URL', 'URL could not be parsed.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new RemoteImageError('BAD_URL', 'Only https URLs are allowed.');
+  }
+
+  // Resolve the host and reject if any address is blocked. If the host is
+  // itself an IP literal, check it directly rather than trusting it.
+  const host = parsed.hostname;
+  if (isIP(host) !== 0) {
+    if (isBlockedAddress(host)) {
+      throw new RemoteImageError('BLOCKED_HOST', 'Host resolves to a blocked address.');
+    }
+  } else {
+    const addresses = await lookup(host);
+    if (addresses.length === 0 || addresses.some(isBlockedAddress)) {
+      throw new RemoteImageError('BLOCKED_HOST', 'Host resolves to a blocked address.');
+    }
+  }
+
+  const response = await fetchImpl(parsed.toString(), {
+    redirect: 'error',
+    signal: AbortSignal.timeout(20_000),
+  });
+
+  const mediaType = toAllowedMediaType(response.headers.get('content-type'));
+  if (mediaType === null) {
+    throw new RemoteImageError('NOT_IMAGE', 'Unsupported content type.');
+  }
+
+  const bytes = await readCapped(response);
+  if (!hasImageSignature(bytes, mediaType)) {
+    throw new RemoteImageError('NOT_IMAGE', 'Bytes do not match an image signature.');
+  }
+
+  return { bytes, mediaType };
+}

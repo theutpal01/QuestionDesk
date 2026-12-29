@@ -5,6 +5,157 @@ import {
   ImgBBRejectedError,
   uploadImageToImgBB,
 } from '../dist/image-upload.js';
+import {
+  fetchRemoteImage,
+  isBlockedAddress,
+  RemoteImageError,
+} from '../dist/image-fetch.js';
+
+const PNG_MAGIC = [137, 80, 78, 71, 13, 10, 26, 10];
+
+function rejectsWithCode(code) {
+  return (err) => {
+    assert.ok(
+      err instanceof RemoteImageError,
+      `expected RemoteImageError, got ${err}`,
+    );
+    assert.equal(err.code, code);
+    return true;
+  };
+}
+
+function streamResponse(contentType, chunks) {
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  return new Response(stream, { headers: { 'content-type': contentType } });
+}
+
+test('isBlockedAddress flags loopback/private/link-local/metadata ranges', () => {
+  for (const ip of [
+    '169.254.169.254',
+    '127.0.0.1',
+    '10.0.0.5',
+    '192.168.1.1',
+    '172.16.0.1',
+    '0.0.0.0',
+    '100.64.0.1',
+    '::1',
+    '::',
+    'fc00::1',
+    'fd12:3456::1',
+    'fe80::1',
+    '::ffff:169.254.169.254',
+    '::ffff:127.0.0.1',
+  ]) {
+    assert.equal(isBlockedAddress(ip), true, `${ip} should be blocked`);
+  }
+
+  for (const ip of ['93.184.216.34', '8.8.8.8', '2606:4700:4700::1111']) {
+    assert.equal(isBlockedAddress(ip), false, `${ip} should be public`);
+  }
+});
+
+test('fetchRemoteImage rejects non-https URLs with BAD_URL', async () => {
+  await assert.rejects(
+    fetchRemoteImage('http://i.ibb.co/x.png'),
+    rejectsWithCode('BAD_URL'),
+  );
+  await assert.rejects(
+    fetchRemoteImage('not a url'),
+    rejectsWithCode('BAD_URL'),
+  );
+});
+
+test('fetchRemoteImage rejects a host resolving to a blocked IP without fetching', async () => {
+  let fetchCalled = false;
+  await assert.rejects(
+    fetchRemoteImage('https://metadata.test/x', {
+      lookup: async () => ['169.254.169.254'],
+      fetchImpl: async () => {
+        fetchCalled = true;
+        return new Response('');
+      },
+    }),
+    rejectsWithCode('BLOCKED_HOST'),
+  );
+  assert.equal(fetchCalled, false, 'fetchImpl must not run for a blocked host');
+});
+
+test('fetchRemoteImage rejects a blocked IP-literal host without DNS or fetch', async () => {
+  let fetchCalled = false;
+  let lookupCalled = false;
+  await assert.rejects(
+    fetchRemoteImage('https://127.0.0.1/x.png', {
+      lookup: async () => {
+        lookupCalled = true;
+        return ['93.184.216.34'];
+      },
+      fetchImpl: async () => {
+        fetchCalled = true;
+        return new Response('');
+      },
+    }),
+    rejectsWithCode('BLOCKED_HOST'),
+  );
+  assert.equal(fetchCalled, false);
+  assert.equal(lookupCalled, false);
+});
+
+test('fetchRemoteImage rejects a non-image content-type with NOT_IMAGE', async () => {
+  await assert.rejects(
+    fetchRemoteImage('https://cdn.test/x', {
+      lookup: async () => ['93.184.216.34'],
+      fetchImpl: async () =>
+        new Response('<html></html>', {
+          headers: { 'content-type': 'text/html' },
+        }),
+    }),
+    rejectsWithCode('NOT_IMAGE'),
+  );
+});
+
+test('fetchRemoteImage rejects when bytes do not match the image signature', async () => {
+  await assert.rejects(
+    fetchRemoteImage('https://cdn.test/x', {
+      lookup: async () => ['93.184.216.34'],
+      fetchImpl: async () =>
+        new Response(Buffer.from([0, 1, 2, 3, 4, 5, 6, 7, 8]), {
+          headers: { 'content-type': 'image/png' },
+        }),
+    }),
+    rejectsWithCode('NOT_IMAGE'),
+  );
+});
+
+test('fetchRemoteImage rejects a body larger than 5 MB with TOO_LARGE', async () => {
+  const oneMb = new Uint8Array(1024 * 1024);
+  oneMb.set(PNG_MAGIC);
+  const chunks = Array.from({ length: 6 }, () => oneMb);
+  await assert.rejects(
+    fetchRemoteImage('https://cdn.test/big.png', {
+      lookup: async () => ['93.184.216.34'],
+      fetchImpl: async () => streamResponse('image/png', chunks),
+    }),
+    rejectsWithCode('TOO_LARGE'),
+  );
+});
+
+test('fetchRemoteImage resolves a valid PNG', async () => {
+  const png = Buffer.from([...PNG_MAGIC, 1, 2, 3, 4]);
+  const result = await fetchRemoteImage('https://cdn.test/ok.png', {
+    lookup: async () => ['93.184.216.34'],
+    fetchImpl: async () =>
+      new Response(png, {
+        headers: { 'content-type': 'image/png; name=ok.png' },
+      }),
+  });
+  assert.equal(result.mediaType, 'image/png');
+  assert.ok(result.bytes.equals(png));
+});
 
 test('validates image signatures and stores uploads on ImgBB with a public CDN URL', async () => {
   const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);

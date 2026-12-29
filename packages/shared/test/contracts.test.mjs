@@ -480,3 +480,44 @@ test('a non-ImgBB image in an option text is rejected', () => {
     ],
   );
 });
+
+test('non-MCQ drafts reject a non-ImgBB inline image in the prompt', () => {
+  const prompt = 'Look: ![x](https://evil.test/x.png)';
+  const drafts = [
+    {
+      ...base,
+      prompt,
+      type: 'coding',
+      language: 'Python',
+      constraints: '',
+      sampleInput: '',
+      sampleOutput: '',
+      referenceSolution: '',
+      rubric: '',
+    },
+    { ...base, prompt, type: 'written', rubric: '' },
+  ];
+  for (const draft of drafts) {
+    const result = questionContentSchema.safeParse(draft);
+    assert.equal(result.success, false, draft.type);
+    assert.deepEqual(
+      result.error.issues.map((issue) => issue.path),
+      [['prompt']],
+      draft.type,
+    );
+  }
+});
+
+test('image syntax quoted as code does not block saving', () => {
+  const prompt = [
+    'Explain `![x](https://evil.test/x.png)`:',
+    '',
+    '```',
+    '![x](https://evil.test/x.png)',
+    '```',
+  ].join('\n');
+  assert.equal(
+    questionContentSchema.safeParse(mcqWithPrompt(prompt)).success,
+    true,
+  );
+});

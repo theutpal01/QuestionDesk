@@ -18,6 +18,7 @@ import {
 } from '../components/PortalLayout';
 import { setWorkCounts } from '../lib/work-counts';
 import { StatusChip } from '../components/StatusChip';
+import { confirmAction } from '../components/ConfirmDialog';
 import { useToastMessage } from '../components/ToastNotifications';
 import { humanize } from '../lib/status';
 import { changedParts, nextInQueue } from '../lib/workflow';
@@ -25,6 +26,7 @@ import { Button, ButtonLink } from '../components/Button';
 import { Hint, IconButton } from '../components/IconButton';
 import { PickItem } from '../components/ListItem';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Kbd } from '@/components/ui/kbd';
 import { DisclosureTrigger } from '../components/Disclosure';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
@@ -285,7 +287,9 @@ export function ReviewPage() {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (
         event.target instanceof HTMLElement &&
-        event.target.closest('input, textarea, select, [contenteditable]')
+        event.target.closest(
+          'input, textarea, select, [contenteditable], [role="alertdialog"]',
+        )
       )
         return;
       if (event.key === 'j') open(nextId);
@@ -309,8 +313,19 @@ export function ReviewPage() {
       return;
     }
     setFeedbackError('');
-    setBusy(decision);
     const final = decided.status === 'PENDING_ADMIN';
+    // A UX guard only: the server enforces the second reviewer.
+    if (
+      decision === 'APPROVE' &&
+      !final &&
+      !(await confirmAction({
+        title: 'Approve as lead?',
+        message: `This is the LEAD review of “${decided.title}” — a different administrator still has to give final approval.`,
+        confirmLabel: 'Approve as lead',
+      }))
+    )
+      return;
+    setBusy(decision);
     try {
       const response = await fetch(
         `/api/v1/questions/${decided.id}/${final ? 'admin-review' : 'lead-review'}`,
@@ -477,6 +492,11 @@ export function ReviewPage() {
                       : '.'}
                   </p>
                 </div>
+                <Badge variant="outline">
+                  {selected.status === 'PENDING_ADMIN'
+                    ? 'Admin review (final)'
+                    : 'Lead review'}
+                </Badge>
                 <StatusChip status={selected.status} />
                 <div className="queue-steps">
                   <Button

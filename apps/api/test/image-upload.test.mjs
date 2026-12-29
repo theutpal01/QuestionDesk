@@ -105,6 +105,32 @@ test('fetchRemoteImage rejects a blocked IP-literal host without DNS or fetch', 
   assert.equal(lookupCalled, false);
 });
 
+test('fetchRemoteImage rejects a blocked IPv6-literal host without DNS or fetch', async () => {
+  for (const url of [
+    'https://[::1]/x.png',
+    'https://[::ffff:169.254.169.254]/x.png',
+  ]) {
+    let fetchCalled = false;
+    let lookupCalled = false;
+    await assert.rejects(
+      fetchRemoteImage(url, {
+        lookup: async () => {
+          lookupCalled = true;
+          return ['93.184.216.34'];
+        },
+        fetchImpl: async () => {
+          fetchCalled = true;
+          return new Response('');
+        },
+      }),
+      rejectsWithCode('BLOCKED_HOST'),
+      `expected BLOCKED_HOST for ${url}`,
+    );
+    assert.equal(fetchCalled, false, `fetchImpl must not run for ${url}`);
+    assert.equal(lookupCalled, false, `lookup must not run for ${url}`);
+  }
+});
+
 test('fetchRemoteImage rejects a non-image content-type with NOT_IMAGE', async () => {
   await assert.rejects(
     fetchRemoteImage('https://cdn.test/x', {

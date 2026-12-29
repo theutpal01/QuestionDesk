@@ -183,9 +183,13 @@ export async function fetchRemoteImage(
 
   // Resolve the host and reject if any address is blocked. If the host is
   // itself an IP literal, check it directly rather than trusting it.
+  // IPv6 literals arrive bracketed (e.g. "[::1]"); strip the brackets so
+  // net.isIP/isBlockedAddress see the bare address.
   const host = parsed.hostname;
-  if (isIP(host) !== 0) {
-    if (isBlockedAddress(host)) {
+  const hostForCheck =
+    host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  if (isIP(hostForCheck) !== 0) {
+    if (isBlockedAddress(hostForCheck)) {
       throw new RemoteImageError('BLOCKED_HOST', 'Host resolves to a blocked address.');
     }
   } else {
@@ -195,6 +199,9 @@ export async function fetchRemoteImage(
     }
   }
 
+  // redirect: 'error' makes the default global fetch reject any redirect, so
+  // an allowed host cannot 302 to an internal one. The injected fetchImpl in
+  // tests does not exercise this property.
   const response = await fetchImpl(parsed.toString(), {
     redirect: 'error',
     signal: AbortSignal.timeout(20_000),

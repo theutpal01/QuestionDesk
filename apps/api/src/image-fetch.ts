@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { Agent } from 'undici';
+import { Agent, fetch as undiciFetch } from 'undici';
 import { hasImageSignature, ImgBBRejectedError } from './image-upload.js';
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -196,8 +196,8 @@ async function defaultLookup(host: string): Promise<string[]> {
 // so check and connect share one resolution.
 //
 // The `resolve` seam is injectable so a test can prove, without a socket or
-// real DNS, that global fetch honors this dispatcher's lookup: a stub resolver
-// returning a blocked IP must make `fetch(..., { dispatcher })` reject.
+// real DNS, that undici's fetch honors this dispatcher's lookup: a stub
+// resolver returning a blocked IP must make `fetch(..., { dispatcher })` reject.
 export function buildPinnedDispatcher(
   resolve: (host: string) => Promise<string[]> = defaultLookup,
 ): Agent {
@@ -276,7 +276,12 @@ export async function fetchRemoteImage(
   url: string,
   deps?: { fetchImpl?: typeof fetch; lookup?: (host: string) => Promise<string[]> },
 ): Promise<{ bytes: Buffer; mediaType: AllowedMediaType }> {
-  const fetchImpl = deps?.fetchImpl ?? fetch;
+  // Use undici's OWN fetch (not the runtime-bundled global fetch) so it pairs
+  // with the undici `Agent` dispatcher below from the SAME undici version. The
+  // deployed runtime (node:22-slim) bundles an older undici whose global fetch
+  // rejects a dispatcher built from the installed undici ("invalid
+  // onRequestStart method"); pinning to the installed undici avoids that.
+  const fetchImpl = deps?.fetchImpl ?? (undiciFetch as unknown as typeof fetch);
   const lookup = deps?.lookup ?? defaultLookup;
 
   let parsed: URL;
@@ -312,7 +317,7 @@ export async function fetchRemoteImage(
   const dispatcher =
     deps?.fetchImpl === undefined ? buildPinnedDispatcher() : undefined;
   try {
-    // redirect: 'error' makes the default global fetch reject any redirect, so
+    // redirect: 'error' makes undici's fetch reject any redirect, so
     // an allowed host cannot 302 to an internal one. The injected fetchImpl in
     // tests does not exercise this property.
     const response = await fetchImpl(parsed.toString(), {

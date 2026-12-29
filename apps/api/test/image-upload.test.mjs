@@ -12,6 +12,7 @@ import {
   RemoteImageError,
   remoteImageErrorResponse,
 } from '../dist/image-fetch.js';
+import { fetch as undiciFetch } from 'undici';
 
 const PNG_MAGIC = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -268,16 +269,18 @@ function errorChainText(err) {
   return text;
 }
 
-// The Important proof: global fetch (its BUNDLED undici) must honor a dispatcher
-// built from the SEPARATELY-INSTALLED undici. A stub resolver returning a
-// blocked IP makes connect.lookup call back an error BEFORE any socket or real
-// DNS, so fetch rejects. If fetch ever ignored the dispatcher, this would pass
-// through (no block) and the test would fail — catching a silent no-op pin.
-test('global fetch honors buildPinnedDispatcher and blocks a resolved bad IP (no socket, no DNS)', async () => {
+// The Important proof: undici's own fetch (the one the server uses, pinned to
+// the installed undici so it is version-matched to the dispatcher's Agent on
+// any Node runtime) must honor a dispatcher built from that same undici. A stub
+// resolver returning a blocked IP makes connect.lookup call back an error
+// BEFORE any socket or real DNS, so fetch rejects. If fetch ever ignored the
+// dispatcher, this would pass through (no block) and the test would fail —
+// catching a silent no-op pin.
+test('undici fetch honors buildPinnedDispatcher and blocks a resolved bad IP (no socket, no DNS)', async () => {
   const dispatcher = buildPinnedDispatcher(async () => ['169.254.169.254']);
   try {
     await assert.rejects(
-      fetch('https://blocked.invalid/x.png', { dispatcher, redirect: 'error' }),
+      undiciFetch('https://blocked.invalid/x.png', { dispatcher, redirect: 'error' }),
       (err) => {
         assert.ok(
           /blocked address/i.test(errorChainText(err)),
@@ -295,7 +298,7 @@ test('buildPinnedDispatcher rejects when the resolver returns no addresses', asy
   const dispatcher = buildPinnedDispatcher(async () => []);
   try {
     await assert.rejects(
-      fetch('https://empty.invalid/x.png', { dispatcher, redirect: 'error' }),
+      undiciFetch('https://empty.invalid/x.png', { dispatcher, redirect: 'error' }),
       (err) => {
         assert.ok(
           /blocked address/i.test(errorChainText(err)),

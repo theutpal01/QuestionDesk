@@ -21,7 +21,13 @@ test('authenticated draft revision, scoped review, publication, and replacement 
   const suffix = randomUUID();
   const port = '43180';
   const server = spawn(process.execPath, ['apps/api/dist/server.js'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: port },
+    // Set here so the suite does not depend on the caller's environment.
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: port,
+      GOOGLE_ALLOWED_DOMAINS: 'example.test',
+    },
     stdio: 'inherit',
   });
   const baseUrl = `http://127.0.0.1:${port}/api/v1`;
@@ -1459,6 +1465,592 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       );
     assert.equal(burst.filter((item) => item.status === 201).length, 60);
     assert.equal(burst.filter((item) => item.status === 429).length, 10);
+
+    // Adds a new current revision made by another user.
+    const editAs = async (questionId, revisionId, editorId) => {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const edit = await client.query(
+          `INSERT INTO question_revisions (question_id, revision_number, title, prompt_markdown, difficulty,
+             duration_seconds, tags, candidate_payload, private_payload, editor_payload, edit_source, created_by)
+           SELECT question_id, revision_number + 1, title, prompt_markdown, difficulty,
+             duration_seconds, tags, candidate_payload, private_payload, editor_payload, 'ADMIN_CORRECTION', $2
+           FROM question_revisions WHERE id = $1 RETURNING id`,
+          [revisionId, editorId],
+        );
+        await client.query(
+          `INSERT INTO question_options (id, revision_id, ordinal, text_markdown, is_correct)
+           SELECT gen_random_uuid(), $2, ordinal, text_markdown, is_correct
+           FROM question_options WHERE revision_id = $1`,
+          [revisionId, edit.rows[0].id],
+        );
+        await client.query(
+          'UPDATE questions SET current_revision_id = $2 WHERE id = $1',
+          [questionId, edit.rows[0].id],
+        );
+        await client.query('COMMIT');
+        return edit.rows[0].id;
+      } finally {
+        client.release();
+      }
+    };
+
+    await test('lead-review visibility follows current role and scope', async () => {
+      const otherDomain = await pool.query(
+        "SELECT id FROM domains WHERE slug <> 'technical' AND id <> $1 LIMIT 1",
+        [technical.rows[0].id],
+      );
+      const otherSubdomain = await pool.query(
+        "SELECT id, domain_id FROM subdomains WHERE slug = 'frontend'",
+      );
+      const grant = (
+        userId,
+        role,
+        scope,
+        domainId = null,
+        subdomainId = null,
+      ) =>
+        pool.query(
+          'INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, $2::user_role, $3::review_scope, $4, $5)',
+          [userId, role, scope, domainId, subdomainId],
+        );
+      const seed = async (name, ...grants) => {
+        const email = `vis-${name}-${suffix}@example.test`;
+        const userId = await seedUser(email, `Visibility ${name}`, 'MEMBER');
+        for (const [role, scope, domainId, subdomainId] of grants)
+          await grant(userId, role, scope, domainId, subdomainId);
+        return email;
+      };
+      const id = (email) => sessions.get(email).userId;
+      const r0Scope = ['R0_GENERAL', technical.rows[0].id];
+      const r1Scope = [
+        'R1_SUBDOMAIN',
+        python.rows[0].domain_id,
+        python.rows[0].id,
+      ];
+
+      const author = await seed(
+        'author',
+        ['MEMBER', ...r0Scope],
+        ['MEMBER', ...r1Scope],
+      );
+      const r0Lead = await seed('r0-lead', ['DOMAIN_LEAD', ...r0Scope]);
+      const otherR0Lead = await seed('other-r0-lead', [
+        'DOMAIN_LEAD',
+        'R0_GENERAL',
+        otherDomain.rows[0].id,
+      ]);
+      const r1Lead = await seed('r1-lead', ['DOMAIN_LEAD', ...r1Scope]);
+      const otherR1Lead = await seed('other-r1-lead', [
+        'DOMAIN_LEAD',
+        'R1_SUBDOMAIN',
+        otherSubdomain.rows[0].domain_id,
+        otherSubdomain.rows[0].id,
+      ]);
+      const leadX = await seed(
+        'lead-x',
+        ['DOMAIN_LEAD', ...r0Scope],
+        ['MEMBER', ...r0Scope],
+      );
+      const visAdmin = await seed('admin', ['ADMIN', 'NONE']);
+      const community = await seed('community', ['COMMUNITY_LEAD', 'NONE']);
+      // Members may hold a review scope without being a lead.
+      const r0Member = await seed('r0-member', ['MEMBER', ...r0Scope]);
+      const r1Member = await seed('r1-member', ['MEMBER', ...r1Scope]);
+
+      const created = [];
+      const pendingLead = async (email, round) => {
+        const response = await post(email, '/questions', {
+          round,
+          domainSlug: 'technical',
+          ...(round === 'r1' ? { subdomainSlug: 'python' } : {}),
+          content: { ...content, durationSeconds: 120 },
+        });
+        const body = await json(response);
+        assert.equal(response.status, 201, JSON.stringify(body));
+        created.push(body.data.id);
+        // Set the status directly so that no review_assignments row exists.
+        await pool.query(
+          "UPDATE questions SET status = 'PENDING_LEAD' WHERE id = $1",
+          [body.data.id],
+        );
+        return body.data;
+      };
+
+      try {
+        const r0 = (await pendingLead(author, 'r0')).id;
+        const r1 = (await pendingLead(author, 'r1')).id;
+        const authoredByX = (await pendingLead(leadX, 'r0')).id;
+        const editedByX = await pendingLead(author, 'r0');
+        // Revisions are immutable, so lead X's edit is a new current revision.
+        await editAs(editedByX.id, editedByX.revisionId, id(leadX));
+        const rows = await pool.query(
+          'SELECT 1 FROM review_assignments WHERE question_id = ANY($1::uuid[])',
+          [created],
+        );
+        assert.equal(rows.rowCount, 0);
+
+        const expectations = [
+          [r0Lead, [r0, authoredByX, editedByX.id]],
+          [otherR0Lead, []],
+          [r1Lead, [r1]],
+          [otherR1Lead, []],
+          [r0Member, []],
+          [r1Member, []],
+          [leadX, [r0]],
+          [visAdmin, [r0, r1, authoredByX, editedByX.id]],
+          [community, [r0, r1, authoredByX, editedByX.id]],
+        ];
+        for (const [email, visible] of expectations) {
+          const queue = (
+            await json(await requestAs(email, '/questions/reviews'))
+          ).data.map((item) => item.id);
+          assert.deepEqual(
+            queue.filter((item) => created.includes(item)).sort(),
+            [...visible].sort(),
+            `queue of ${email}`,
+          );
+          assert.equal(
+            await queueCount(email),
+            queue.length,
+            `dashboard count of ${email}`,
+          );
+        }
+      } finally {
+        // Admins see every PENDING_LEAD question, so leave none behind.
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[])',
+          [created],
+        );
+      }
+    });
+
+    await test('lead review and question open follow current role and scope', async () => {
+      const otherDomain = await pool.query(
+        "SELECT id FROM domains WHERE slug <> 'technical' LIMIT 1",
+      );
+      const seed = async (
+        name,
+        role,
+        scope,
+        domainId = null,
+        subdomainId = null,
+      ) => {
+        const email = `gate-${name}-${suffix}@example.test`;
+        const userId = await seedUser(email, `Gate ${name}`, 'MEMBER');
+        await pool.query(
+          'INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, $2::user_role, $3::review_scope, $4, $5)',
+          [userId, role, scope, domainId, subdomainId],
+        );
+        return email;
+      };
+      const id = (email) => sessions.get(email).userId;
+      const technicalId = technical.rows[0].id;
+      const author = await seed('author', 'MEMBER', 'R0_GENERAL', technicalId);
+      await pool.query(
+        "INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, 'MEMBER', 'R1_SUBDOMAIN', $2, $3)",
+        [id(author), python.rows[0].domain_id, python.rows[0].id],
+      );
+      // Every reviewer is created after the questions would have been routed.
+      const lead = await seed('lead', 'DOMAIN_LEAD', 'R0_GENERAL', technicalId);
+      const otherLead = await seed(
+        'other-lead',
+        'DOMAIN_LEAD',
+        'R0_GENERAL',
+        otherDomain.rows[0].id,
+      );
+      const gateAdmin = await seed('admin', 'ADMIN', 'NONE');
+      const community = await seed('community', 'COMMUNITY_LEAD', 'NONE');
+
+      const created = [];
+      const pendingLead = async (email, round = 'r0') => {
+        const response = await post(email, '/questions', {
+          round,
+          domainSlug: 'technical',
+          ...(round === 'r1' ? { subdomainSlug: 'python' } : {}),
+          content: { ...content, durationSeconds: 120 },
+        });
+        const body = await json(response);
+        assert.equal(response.status, 201, JSON.stringify(body));
+        created.push(body.data.id);
+        // Set the status directly so that no review_assignments row exists.
+        await pool.query(
+          "UPDATE questions SET status = 'PENDING_LEAD' WHERE id = $1",
+          [body.data.id],
+        );
+        return body.data;
+      };
+      const readStatuses = async (email, questionId) => [
+        (await requestAs(email, `/questions/${questionId}`)).status,
+        (await requestAs(email, `/questions/${questionId}/history`)).status,
+      ];
+      const approveLead = async (email, question) => {
+        const response = await review(
+          email,
+          question.id,
+          'lead',
+          question.revisionId,
+        );
+        const body = await json(response);
+        assert.equal(response.status, 200, JSON.stringify(body));
+        assert.equal(body.data.status, 'PENDING_ADMIN');
+        const record = await pool.query(
+          'SELECT status FROM questions WHERE id = $1',
+          [question.id],
+        );
+        assert.equal(record.rows[0].status, 'PENDING_ADMIN');
+      };
+      const refused = async (email, question) => {
+        await expectError(
+          await review(email, question.id, 'lead', question.revisionId),
+          403,
+          'REVIEW_SCOPE_FORBIDDEN',
+        );
+        assert.deepEqual(await readStatuses(email, question.id), [404, 404]);
+      };
+
+      try {
+        const byLead = await pendingLead(author);
+        const byAdmin = await pendingLead(author);
+        const byCommunity = await pendingLead(author);
+        const roundOne = await pendingLead(author, 'r1');
+        const editedByLead = await pendingLead(author);
+        const editedRevisionId = await editAs(
+          editedByLead.id,
+          editedByLead.revisionId,
+          id(lead),
+        );
+        const rows = await pool.query(
+          'SELECT 1 FROM review_assignments WHERE question_id = ANY($1::uuid[])',
+          [created],
+        );
+        assert.equal(rows.rowCount, 0);
+
+        assert.deepEqual(await readStatuses(lead, byLead.id), [200, 200]);
+        await refused(otherLead, byLead);
+        // An R0 lead has no access to an R1 question in the same domain.
+        await refused(lead, roundOne);
+        // The current editor can neither open nor review their own edit.
+        await expectError(
+          await review(lead, editedByLead.id, 'lead', editedRevisionId),
+          403,
+          'SELF_REVIEW_FORBIDDEN',
+        );
+        assert.deepEqual(await readStatuses(lead, editedByLead.id), [404, 404]);
+
+        await approveLead(lead, byLead);
+        assert.deepEqual(await readStatuses(lead, byLead.id), [404, 404]);
+
+        for (const [email, question] of [
+          [gateAdmin, byAdmin],
+          [community, byCommunity],
+        ]) {
+          assert.deepEqual(await readStatuses(email, question.id), [200, 200]);
+          await approveLead(email, question);
+          await expectError(
+            await review(email, question.id, 'admin', question.revisionId),
+            403,
+            'SECOND_REVIEWER_REQUIRED',
+          );
+        }
+      } finally {
+        // Admins see every PENDING_LEAD question, so leave none behind.
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[])',
+          [created],
+        );
+      }
+    });
+    await test('lead coverage follows role grants and submission writes no lead rows', async () => {
+      // A fresh domain so that no lead seeded elsewhere covers it.
+      const slug = `coverage-${randomUUID()}`;
+      const domain = await pool.query(
+        "INSERT INTO domains (slug, name, category) VALUES ($1, 'Coverage Gap', 'TECHNICAL') RETURNING id",
+        [slug],
+      );
+      const domainId = domain.rows[0].id;
+      const seed = async (name, role) => {
+        const email = `coverage-${name}-${suffix}@example.test`;
+        const userId = await seedUser(email, `Coverage ${name}`, 'MEMBER');
+        await pool.query(
+          "INSERT INTO role_assignments (user_id, role, scope, domain_id) VALUES ($1, $2::user_role, 'R0_GENERAL', $3)",
+          [userId, role, domainId],
+        );
+        return email;
+      };
+      const author = await seed('author', 'MEMBER');
+
+      // Round 1 subdomains in the same domain, each with its own coverage.
+      const subdomain = async (name) => {
+        const inserted = await pool.query(
+          'INSERT INTO subdomains (domain_id, slug, name) VALUES ($1, $2, $2) RETURNING id',
+          [domainId, `${name}-${slug}`],
+        );
+        const subdomainId = inserted.rows[0].id;
+        await pool.query(
+          "INSERT INTO round_subdomains (round_id, subdomain_id) SELECT id, $1 FROM rounds WHERE code = 'R1'",
+          [subdomainId],
+        );
+        return { id: subdomainId, slug: `${name}-${slug}` };
+      };
+      const grantR1 = (email, role, target) =>
+        pool.query(
+          "INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, $2::user_role, 'R1_SUBDOMAIN', $3, $4)",
+          [sessions.get(email).userId, role, domainId, target.id],
+        );
+      // Submissions need a Round 1 policy.
+      await pool.query(
+        "DELETE FROM contribution_policies WHERE scope_type = 'ROUND' AND round_id = (SELECT id FROM rounds WHERE code = 'R1')",
+      );
+      await pool.query(
+        `INSERT INTO contribution_policies
+           (round_id, scope_type, timezone, min_count, counting_rule, late_submission_rule, revision_after_deadline_rule, created_by)
+         SELECT id, 'ROUND', 'UTC', 0, 'SUBMITTED', 'CLOSE', 'ALLOW', $1 FROM rounds WHERE code = 'R1'`,
+        [adminUserId],
+      );
+      const covered1 = await subdomain('covered');
+      const gap1 = await subdomain('gap');
+      const solo1 = await subdomain('solo');
+      for (const target of [covered1, gap1, solo1])
+        await grantR1(author, 'MEMBER', target);
+
+      const created = [];
+      const submit = async (target) => {
+        const draft = await post(author, '/questions', {
+          round: target ? 'r1' : 'r0',
+          domainSlug: slug,
+          ...(target ? { subdomainSlug: target.slug } : {}),
+          content: { ...content, durationSeconds: 120 },
+        });
+        const draftBody = await json(draft);
+        assert.equal(draft.status, 201, JSON.stringify(draftBody));
+        const { id, revisionId } = draftBody.data;
+        created.push(id);
+        const response = await post(author, `/questions/${id}/submit`, {
+          expectedVersion: 1,
+        });
+        const body = await json(response);
+        assert.equal(response.status, 200, JSON.stringify(body));
+        const record = await pool.query(
+          'SELECT status FROM questions WHERE id = $1',
+          [id],
+        );
+        assert.equal(record.rows[0].status, 'PENDING_LEAD');
+        return { id, revisionId, routingIssue: body.data.routingIssue };
+      };
+      const issueIds = async () => {
+        const response = await requestAs(
+          adminEmail,
+          '/questions/admin/routing-issues',
+        );
+        assert.equal(response.status, 200);
+        return (await json(response)).data.map((item) => item.id);
+      };
+      const withoutLead = async () =>
+        (await json(await requestAs(adminEmail, '/admin/dashboard'))).data
+          .questionsWithoutLead;
+      const leadRows = async (questionId) =>
+        (
+          await pool.query(
+            "SELECT count(*)::int AS count FROM review_assignments WHERE question_id = $1 AND stage = 'LEAD'",
+            [questionId],
+          )
+        ).rows[0].count;
+
+      try {
+        const before = await withoutLead();
+        const uncovered = await submit();
+        assert.equal(uncovered.routingIssue, true);
+        assert.ok((await issueIds()).includes(uncovered.id));
+        assert.equal(await withoutLead(), before + 1);
+
+        // A disabled lead is no coverage.
+        const lead = await seed('lead', 'DOMAIN_LEAD');
+        const setEnabled = (enabled) =>
+          pool.query('UPDATE users SET enabled = $2 WHERE id = $1', [
+            sessions.get(lead).userId,
+            enabled,
+          ]);
+        await setEnabled(false);
+        assert.ok((await issueIds()).includes(uncovered.id));
+        await setEnabled(true);
+        assert.ok(!(await issueIds()).includes(uncovered.id));
+        assert.equal(await withoutLead(), before);
+
+        const covered = await submit();
+        assert.equal(covered.routingIssue, false);
+        assert.ok(!(await issueIds()).includes(covered.id));
+        assert.equal(await withoutLead(), before);
+        assert.equal(await leadRows(covered.id), 0);
+        assert.equal(await leadRows(uncovered.id), 0);
+
+        // The domain has an R0 lead, which does not cover Round 1.
+        const gap = await submit(gap1);
+        assert.equal(gap.routingIssue, true);
+        assert.ok((await issueIds()).includes(gap.id));
+        assert.equal(await withoutLead(), before + 1);
+
+        const r1Lead = await seed('r1-lead', 'MEMBER');
+        await grantR1(r1Lead, 'DOMAIN_LEAD', covered1);
+        const roundOne = await submit(covered1);
+        assert.equal(roundOne.routingIssue, false);
+        assert.ok(!(await issueIds()).includes(roundOne.id));
+        assert.equal(await withoutLead(), before + 1);
+        assert.equal(await leadRows(roundOne.id), 0);
+
+        // A lead cannot review their own question, so it is not covered.
+        await grantR1(author, 'DOMAIN_LEAD', solo1);
+        const own = await submit(solo1);
+        assert.equal(own.routingIssue, true, 'author is the only lead');
+        assert.ok((await issueIds()).includes(own.id));
+        assert.equal(await withoutLead(), before + 2);
+
+        // The same applies to the editor of the current revision.
+        await editAs(
+          roundOne.id,
+          roundOne.revisionId,
+          sessions.get(r1Lead).userId,
+        );
+        assert.ok((await issueIds()).includes(roundOne.id));
+        assert.equal(await withoutLead(), before + 3);
+
+        await expectError(
+          await post(
+            adminEmail,
+            `/questions/admin/routing-issues/${uncovered.id}/assign`,
+            {
+              expectedRevisionId: uncovered.revisionId,
+              reason: 'Assigning one question is retired.',
+            },
+          ),
+          410,
+          'ROUTING_ASSIGN_RETIRED',
+        );
+      } finally {
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[])',
+          [created],
+        );
+        await pool.query(
+          'UPDATE subdomains SET enabled = false WHERE domain_id = $1',
+          [domainId],
+        );
+        await pool.query('UPDATE domains SET enabled = false WHERE id = $1', [
+          domainId,
+        ]);
+      }
+    });
+    // A fresh R0 domain with its own author, for routing-issue checks.
+    const routingScope = async (name) => {
+      const slug = `${name}-${randomUUID()}`;
+      const inserted = await pool.query(
+        "INSERT INTO domains (slug, name, category) VALUES ($1, 'Routing Check', 'TECHNICAL') RETURNING id",
+        [slug],
+      );
+      const domainId = inserted.rows[0].id;
+      const seed = async (who, role, host = 'example.test') => {
+        const email = `${name}-${who}-${suffix}@${host}`;
+        const userId = await seedUser(email, `${name} ${who}`, 'MEMBER');
+        await pool.query(
+          "INSERT INTO role_assignments (user_id, role, scope, domain_id) VALUES ($1, $2::user_role, 'R0_GENERAL', $3)",
+          [userId, role, domainId],
+        );
+        return email;
+      };
+      const author = await seed('author', 'MEMBER');
+      const created = [];
+      const submit = async () => {
+        const draft = await post(author, '/questions', {
+          round: 'r0',
+          domainSlug: slug,
+          content: { ...content, durationSeconds: 120 },
+        });
+        const draftBody = await json(draft);
+        assert.equal(draft.status, 201, JSON.stringify(draftBody));
+        const { id } = draftBody.data;
+        created.push(id);
+        const response = await post(author, `/questions/${id}/submit`, {
+          expectedVersion: 1,
+        });
+        const body = await json(response);
+        assert.equal(response.status, 200, JSON.stringify(body));
+        return { id, routingIssue: body.data.routingIssue };
+      };
+      const cleanUp = async () => {
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL',
+          [created],
+        );
+        await pool.query('UPDATE domains SET enabled = false WHERE id = $1', [
+          domainId,
+        ]);
+      };
+      return { seed, submit, cleanUp };
+    };
+    const listed = async (id) => {
+      const response = await requestAs(
+        adminEmail,
+        '/questions/admin/routing-issues',
+      );
+      assert.equal(response.status, 200);
+      return (await json(response)).data.some((item) => item.id === id);
+    };
+    const uncoveredCount = async () =>
+      (await json(await requestAs(adminEmail, '/admin/dashboard'))).data
+        .questionsWithoutLead;
+
+    await test('archived questions are not routing issues', async () => {
+      const scope = await routingScope('archived');
+      try {
+        const before = await uncoveredCount();
+        const question = await scope.submit();
+        assert.equal(await listed(question.id), true);
+        assert.equal(await uncoveredCount(), before + 1);
+        const archived = await post(
+          adminEmail,
+          `/questions/${question.id}/archive`,
+          { reason: 'Withdrawn while waiting for a lead.' },
+        );
+        assert.equal(archived.status, 200);
+        assert.equal(await listed(question.id), false, 'archived is listed');
+        assert.equal(await uncoveredCount(), before);
+      } finally {
+        await scope.cleanUp();
+      }
+    });
+
+    await test('a lead who cannot sign in gives no coverage', async () => {
+      const scope = await routingScope('signin');
+      const disallow = (email) =>
+        pool.query(
+          'UPDATE membership_allowlist SET enabled = false WHERE email = $1',
+          [email],
+        );
+      try {
+        // Outside the allowed domains, so only the allowlist lets them in.
+        const lead = await scope.seed('lead', 'DOMAIN_LEAD', 'outside.test');
+        const before = await uncoveredCount();
+        const question = await scope.submit();
+        assert.equal(question.routingIssue, false);
+        assert.equal(await listed(question.id), false);
+
+        await disallow(lead);
+        assert.equal((await requestAs(lead, '/auth/me')).status, 401);
+        assert.equal(await listed(question.id), true, 'gap is not listed');
+        assert.equal(await uncoveredCount(), before + 1);
+        assert.equal((await scope.submit()).routingIssue, true);
+
+        // An allowed email domain is enough without an allowlist entry.
+        const domainLead = await scope.seed('domain-lead', 'DOMAIN_LEAD');
+        await disallow(domainLead);
+        assert.equal((await requestAs(domainLead, '/auth/me')).status, 200);
+        assert.equal(await listed(question.id), false);
+        assert.equal(await uncoveredCount(), before);
+      } finally {
+        await scope.cleanUp();
+      }
+    });
   } finally {
     if (server.exitCode === null) {
       server.kill('SIGTERM');

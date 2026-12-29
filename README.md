@@ -47,11 +47,13 @@ npm run typecheck
 npm run build
 ```
 
-Create at least one enabled contribution policy for each round and scope that should accept work. Each policy requires an explicit minimum, selected counting rule, timezone, late-submission behavior, and post-deadline revision behavior; blank opening/deadline fields mean no scheduled opening/deadline. Assign one or more R0 general leads and R1 technical subdomain leads. Questions without an eligible nonauthor lead remain pending and appear in the admin routing-issues view.
+Create at least one enabled contribution policy for each round and scope that should accept work. Each policy requires an explicit minimum, selected counting rule, timezone, late-submission behavior, and post-deadline revision behavior; blank opening/deadline fields mean no scheduled opening/deadline. Assign one or more R0 general leads and R1 technical subdomain leads. Questions without an eligible domain lead (someone other than the author and current editor) remain pending and appear in the admin routing-issues view. Granting a domain-lead role for the scope takes effect immediately; admins and community leads can also perform the lead review, with final approval from a different administrator.
 
 ## Image handling
 
 Question and MCQ-option images are uploaded from the authoring form and stored as public ImgBB URLs. The API key remains server-side. Only PNG, JPEG, and WebP files up to 5 MiB are accepted. Provide useful alt text. Because the provider's URLs are public, do not upload private answers, reviewer notes, hidden tests, or reference solutions. Private review assets require a separately configured private-storage provider.
+
+Add images inline in a question prompt with **Insert image**, paste, or drag-and-drop; only `https://i.ibb.co` images are accepted, and a pasted `.png`, `.jpg`, `.jpeg` or `.webp` link from elsewhere is re-hosted there automatically.
 
 ## Verification and operational limits
 

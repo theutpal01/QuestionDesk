@@ -5,3 +5,6 @@ coverage/
 .env.*
 !.env.example
 .impeccable/config.local.json
+
+# Database backups (contain production data — never commit)
+backups/

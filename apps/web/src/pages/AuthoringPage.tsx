@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Check,
   Code2,
@@ -41,6 +42,7 @@ import {
   questionFieldIssues,
   type QuestionFieldIssue,
 } from '../lib/question-fields';
+import { imageMarkdown, insertAtCursor } from '../lib/insert-image';
 import { navigate } from '../lib/navigation';
 import { expireWorkCounts } from '../lib/work-counts';
 import { cachedSession, loadSession, type PortalSession } from '../lib/session';
@@ -128,6 +130,48 @@ type QuestionHistory = {
     created_at: string;
   }>;
 };
+
+/** A first guess at alt text; never empty, within the 250 character limit. */
+function altFromFile(file: File) {
+  const name = file.name.replace(/\.[^.]*$/, '').replace(/\]/g, '');
+  return name.trim().slice(0, 250) || 'Question image';
+}
+
+/**
+ * If `text` is a single https URL whose path ends in a supported image
+ * extension (.png/.jpg/.jpeg/.webp, case-insensitive, ignoring ?query/#hash),
+ * returns the parsed URL; otherwise null. Only such URLs are intercepted on
+ * paste, so ordinary link pastes stay as text. The server only ingests https
+ * (an http URL is rejected as BAD_URL), so http image links are deliberately
+ * NOT intercepted here — they paste as literal text rather than being
+ * swallowed into a failed ingest.
+ */
+function imageUrlFromText(text: string): URL | null {
+  const trimmed = text.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (!/\.(png|jpe?g|webp)$/i.test(url.pathname)) return null;
+  return url;
+}
+
+/** Alt text from an image URL's filename (no extension); never empty. */
+function altFromImageUrl(url: URL): string {
+  const name = url.pathname.split('/').pop() ?? '';
+  let decoded = name;
+  try {
+    decoded = decodeURIComponent(name);
+  } catch {
+    /* keep the raw name */
+  }
+  const base = decoded.replace(/\.[^.]*$/, '').replace(/\]/g, '').trim();
+  return base.slice(0, 250) || 'Question image';
+}
 
 function ImageUploadField({
   label,
@@ -303,6 +347,13 @@ export function AuthoringPage() {
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const autosaveTimerRef = useRef<number | undefined>(undefined);
   const activeRef = useRef(true);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const inlineFileRef = useRef<HTMLInputElement>(null);
+  const inlineUploadCountRef = useRef(0);
+  // Uploaded from the button, waiting for a description before insertion.
+  const [pendingImages, setPendingImages] = useState<
+    Array<{ key: string; image: UploadedImage; alt: string }>
+  >([]);
   const [restoredAt, setRestoredAt] = useState<number>();
   const [olderEdits, setOlderEdits] = useState<UnsentDraft>();
   const [keptOnDevice, setKeptOnDevice] = useState(true);
@@ -533,7 +584,13 @@ export function AuthoringPage() {
               subdomain: string | null;
             };
           };
-          const loaded = questionContentSchema.parse(detail.data.editor);
+          // Open the draft even if it breaks a newer rule; saving reports it.
+          const parsedEditor = questionContentSchema.safeParse(
+            detail.data.editor,
+          );
+          const loaded = parsedEditor.success
+            ? parsedEditor.data
+            : detail.data.editor;
           questionIdRef.current = detail.data.id;
           questionVersionRef.current = detail.data.version;
           setQuestionId(detail.data.id);
@@ -732,6 +789,118 @@ export function AuthoringPage() {
       }));
     };
     request.send(file);
+  }
+
+  function insertImageReference(image: UploadedImage, alt: string) {
+    const markdown = imageMarkdown(alt, image.url);
+    const textarea = promptRef.current;
+    markDraftEdited();
+    if (!textarea) {
+      setPrompt((current) => current + markdown);
+      return;
+    }
+    // Read the live value: typing may have continued during the upload.
+    const next = insertAtCursor(
+      textarea.value,
+      textarea.selectionStart,
+      textarea.selectionEnd,
+      markdown,
+    );
+    // Render now, so a second upload finishing next sees this insertion.
+    flushSync(() => setPrompt(next.value));
+    textarea.focus();
+    textarea.setSelectionRange(next.caret, next.caret);
+  }
+
+  // Each inline upload has its own slot, so saving waits for all of them.
+  function uploadInlineImage(
+    file: File,
+    onUploaded: (image: UploadedImage, key: string) => void,
+  ) {
+    const key = `prompt-inline-${++inlineUploadCountRef.current}`;
+    uploadImage(file, key, (image) => onUploaded(image, key));
+  }
+
+  function clearInlineUploadErrors() {
+    setUploadStates((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(
+          ([slot, upload]) =>
+            !slot.startsWith('prompt-inline-') || upload.status !== 'error',
+        ),
+      ),
+    );
+  }
+
+  /** Uploads pasted or dropped images straight into the prompt. */
+  function insertImageFiles(files: File[]) {
+    clearInlineUploadErrors();
+    for (const file of files)
+      uploadInlineImage(file, (image) =>
+        insertImageReference(image, altFromFile(file)),
+      );
+  }
+
+  /**
+   * Re-hosts a pasted external image URL through the server, which fetches it
+   * once (SSRF-hardened) and uploads it to ImgBB, then inserts the hosted
+   * reference. The raw URL is never inserted directly.
+   */
+  async function ingestImageUrl(url: URL) {
+    if (auth.status !== 'signed_in') return;
+    try {
+      const response = await fetch('/api/v1/attachments/image-from-url', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': auth.csrfToken,
+        },
+        body: JSON.stringify({ url: url.toString() }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        data?: {
+          url?: string;
+          mediaType?: UploadedImage['mediaType'];
+          byteSize?: number;
+        };
+        error?: { message?: string };
+      };
+      if (
+        response.status !== 201 ||
+        !result.data?.url ||
+        !result.data.mediaType ||
+        typeof result.data.byteSize !== 'number'
+      ) {
+        notifyError(
+          result.error?.message ??
+            'The image could not be added. Check the URL and try again.',
+        );
+        return;
+      }
+      const alt = altFromImageUrl(url);
+      insertImageReference(
+        {
+          url: result.data.url,
+          mediaType: result.data.mediaType,
+          byteSize: result.data.byteSize,
+          altText: alt,
+        },
+        alt,
+      );
+    } catch {
+      notifyError(
+        'The image could not be added. Check your connection and try again.',
+      );
+    }
+  }
+
+  function insertPendingImage(key: string) {
+    const pending = pendingImages.find((item) => item.key === key);
+    const alt = pending?.alt.trim();
+    if (!pending || !alt) return;
+    setPendingImages((current) => current.filter((item) => item.key !== key));
+    insertImageReference(pending.image, alt);
   }
 
   const candidateQuestion = useMemo<CandidateQuestion>(() => {
@@ -1765,11 +1934,46 @@ export function AuthoringPage() {
                 <FormField>
                   <span>Prompt</span>
                   <Textarea
+                    ref={promptRef}
                     id="question-prompt"
                     {...errorProps('question-prompt')}
                     className="prompt-input"
                     value={prompt}
                     onChange={(event) => setPrompt(event.target.value)}
+                    onPaste={(event) => {
+                      const images = Array.from(
+                        event.clipboardData.files,
+                      ).filter((file) => file.type.startsWith('image/'));
+                      if (images.length) {
+                        event.preventDefault();
+                        insertImageFiles(images);
+                        return;
+                      }
+                      // No image file: a single pasted image-extension URL is
+                      // fetched and re-hosted. Any other text pastes normally.
+                      const imageUrl = imageUrlFromText(
+                        event.clipboardData.getData('text/plain'),
+                      );
+                      if (!imageUrl) return;
+                      event.preventDefault();
+                      void ingestImageUrl(imageUrl);
+                    }}
+                    onDragOver={(event) => {
+                      // Without this a dropped file never reaches onDrop.
+                      if (event.dataTransfer.types.includes('Files'))
+                        event.preventDefault();
+                    }}
+                    onDrop={(event) => {
+                      const files = Array.from(event.dataTransfer.files);
+                      if (!files.length) return;
+                      // Otherwise the browser leaves the page to open it.
+                      event.preventDefault();
+                      const images = files.filter((file) =>
+                        file.type.startsWith('image/'),
+                      );
+                      if (images.length) insertImageFiles(images);
+                      else notifyError('Choose a PNG, JPEG, or WebP image.');
+                    }}
                     rows={5}
                     placeholder="What does this program print?"
                   />
@@ -1782,6 +1986,100 @@ export function AuthoringPage() {
                   />
                 </FormField>
                 <div className="optional-parts">
+                  <Button
+                    size="compact"
+                    className="border-dashed"
+                    onClick={() => inlineFileRef.current?.click()}
+                  >
+                    <ImagePlus size={17} aria-hidden="true" /> Insert image
+                  </Button>
+                  <input
+                    ref={inlineFileRef}
+                    hidden
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    aria-label="Insert image into prompt"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = '';
+                      if (!file) return;
+                      clearInlineUploadErrors();
+                      uploadInlineImage(file, (image, key) =>
+                        setPendingImages((current) => [
+                          ...current,
+                          { key, image, alt: altFromFile(file) },
+                        ]),
+                      );
+                    }}
+                  />
+                  {Object.entries(uploadStates)
+                    .filter(([slot]) => slot.startsWith('prompt-inline-'))
+                    .map(([slot, upload]) =>
+                      upload.status === 'uploading' ? (
+                        <p key={slot} className="upload-status" role="status">
+                          Uploading {upload.progress}%
+                        </p>
+                      ) : upload.status === 'error' ? (
+                        <p
+                          key={slot}
+                          className="upload-status field-error"
+                          role="alert"
+                        >
+                          {upload.message}
+                        </p>
+                      ) : null,
+                    )}
+                  {pendingImages.map((pending) => (
+                    <div key={pending.key} className="uploaded-image-row">
+                      <img
+                        src={pending.image.url}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                      />
+                      <FormField className="flex-1">
+                        <span>Image description (required)</span>
+                        <Input
+                          value={pending.alt}
+                          required
+                          maxLength={250}
+                          aria-invalid={!pending.alt.trim()}
+                          placeholder="Describe the image for screen readers"
+                          onChange={(event) => {
+                            const alt = event.target.value;
+                            setPendingImages((current) =>
+                              current.map((item) =>
+                                item.key === pending.key
+                                  ? { ...item, alt }
+                                  : item,
+                              ),
+                            );
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter') return;
+                            event.preventDefault();
+                            insertPendingImage(pending.key);
+                          }}
+                        />
+                      </FormField>
+                      <Button
+                        size="compact"
+                        disabled={!pending.alt.trim()}
+                        onClick={() => insertPendingImage(pending.key)}
+                      >
+                        Insert
+                      </Button>
+                      <IconButton
+                        label="Discard image"
+                        onClick={() =>
+                          setPendingImages((current) =>
+                            current.filter((item) => item.key !== pending.key),
+                          )
+                        }
+                      >
+                        <X size={17} />
+                      </IconButton>
+                    </div>
+                  ))}
                   <ImageUploadField
                     label={
                       questionImage

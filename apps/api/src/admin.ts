@@ -9,6 +9,7 @@ import {
 import { loadRecruitmentMcqExport } from './recruitment-export-data.js';
 import { recruitmentMcqXlsx, type RecruitmentMcqExport } from '@gdg/shared';
 import { randomUUID } from 'node:crypto';
+import { eligibleDomainLeadExists } from './review-visibility.js';
 import {
   loadRecruitmentImportSelection,
   validateRecruitmentBatchPayload,
@@ -174,9 +175,11 @@ router.get('/dashboard', async (_request, response) => {
       query(
         `SELECT status::text AS status, count(*)::int AS count FROM questions WHERE deleted_at IS NULL GROUP BY status`,
       ),
-      query(`SELECT count(*)::int AS count FROM questions q WHERE q.status = 'PENDING_LEAD' AND NOT EXISTS (
-        SELECT 1 FROM review_assignments a WHERE a.question_id = q.id AND a.revision_id = q.current_revision_id AND a.stage = 'LEAD' AND a.completed_at IS NULL
-      )`),
+      query(
+        `SELECT count(*)::int AS count FROM questions q JOIN rounds rd ON rd.id = q.round_id
+        WHERE q.deleted_at IS NULL AND q.status = 'PENDING_LEAD' AND NOT ${eligibleDomainLeadExists('$1')}`,
+        [allowedEmailDomains()],
+      ),
       query(
         `SELECT count(*)::int AS count FROM sheet_sync_jobs WHERE status = 'FAILED'`,
       ),

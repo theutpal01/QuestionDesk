@@ -18,6 +18,7 @@ import {
 } from '../components/PortalLayout';
 import { setWorkCounts } from '../lib/work-counts';
 import { StatusChip } from '../components/StatusChip';
+import { confirmAction } from '../components/ConfirmDialog';
 import { useToastMessage } from '../components/ToastNotifications';
 import { humanize } from '../lib/status';
 import { changedParts, nextInQueue } from '../lib/workflow';
@@ -25,6 +26,7 @@ import { Button, ButtonLink } from '../components/Button';
 import { Hint, IconButton } from '../components/IconButton';
 import { PickItem } from '../components/ListItem';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Badge } from '@/components/ui/badge';
 import { Kbd } from '@/components/ui/kbd';
 import { DisclosureTrigger } from '../components/Disclosure';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
@@ -184,6 +186,7 @@ export function ReviewPage() {
   const items = queue ?? [];
   const position = items.findIndex((item) => item.id === selectedId);
   const selected = items[position] ?? null;
+  const isFinal = selected?.status === 'PENDING_ADMIN';
   const feedback = selected ? (feedbackById[selected.id] ?? '') : '';
   const currentRevision = history?.revisions.find(
     (revision) => revision.id === selected?.revisionId,
@@ -285,7 +288,9 @@ export function ReviewPage() {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (
         event.target instanceof HTMLElement &&
-        event.target.closest('input, textarea, select, [contenteditable]')
+        event.target.closest(
+          'input, textarea, select, [contenteditable], [role="alertdialog"]',
+        )
       )
         return;
       if (event.key === 'j') open(nextId);
@@ -309,11 +314,21 @@ export function ReviewPage() {
       return;
     }
     setFeedbackError('');
+    // A UX guard only: the server enforces the second reviewer.
+    if (
+      decision === 'APPROVE' &&
+      !isFinal &&
+      !(await confirmAction({
+        title: 'Approve as lead?',
+        message: `This is the LEAD review of “${decided.title}” — a different administrator still has to give final approval.`,
+        confirmLabel: 'Approve as lead',
+      }))
+    )
+      return;
     setBusy(decision);
-    const final = decided.status === 'PENDING_ADMIN';
     try {
       const response = await fetch(
-        `/api/v1/questions/${decided.id}/${final ? 'admin-review' : 'lead-review'}`,
+        `/api/v1/questions/${decided.id}/${isFinal ? 'admin-review' : 'lead-review'}`,
         {
           method: 'POST',
           credentials: 'include',
@@ -338,7 +353,7 @@ export function ReviewPage() {
       }
       setNotice(
         decision === 'APPROVE'
-          ? final
+          ? isFinal
             ? `Published “${decided.title}”. Google Sheets sync is queued.`
             : `Approved “${decided.title}”. An administrator reviews it next.`
           : decision === 'REQUEST_CHANGES'
@@ -477,6 +492,9 @@ export function ReviewPage() {
                       : '.'}
                   </p>
                 </div>
+                <Badge variant="outline">
+                  {isFinal ? 'Admin review (final)' : 'Lead review'}
+                </Badge>
                 <StatusChip status={selected.status} />
                 <div className="queue-steps">
                   <Button
@@ -638,7 +656,7 @@ export function ReviewPage() {
                   </Button>
                   <Hint
                     text={
-                      selected.status === 'PENDING_ADMIN'
+                      isFinal
                         ? 'Publishes to the question bank and queues the Google Sheets export'
                         : 'Sends the question to an administrator for the final review'
                     }
@@ -648,9 +666,7 @@ export function ReviewPage() {
                       busy={Boolean(busy)}
                       onClick={() => void decide('APPROVE')}
                     >
-                      {selected.status === 'PENDING_ADMIN'
-                        ? 'Approve and publish'
-                        : 'Approve'}
+                      {isFinal ? 'Approve and publish' : 'Approve'}
                     </Button>
                   </Hint>
                 </div>

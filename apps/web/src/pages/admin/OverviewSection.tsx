@@ -1,20 +1,13 @@
-import { useState } from 'react';
 import {
   ChevronRight,
   ClipboardCheck,
   ExternalLink,
-  Send,
   UserRoundX,
   FileWarning,
 } from 'lucide-react';
-import {
-  AttentionCard,
-  FormSheet,
-  SectionHeader,
-} from '@/components/AdminParts';
+import { AttentionCard, SectionHeader } from '@/components/AdminParts';
 import { Button } from '@/components/Button';
 import { DataTable } from '@/components/DataTable';
-import { FormField } from '@/components/FormField';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
@@ -26,7 +19,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Textarea } from '@/components/ui/textarea';
 import { domainTotals } from '@/lib/admin-overview';
 import { navigate } from '@/lib/navigation';
 import { humanize, statusLabel, statusTone } from '@/lib/status';
@@ -56,12 +48,10 @@ type RoutingIssue = {
   round: string;
   title: string;
   status: string;
-  revision_id: string;
   updated_at: string;
 };
-const MIN_REASON = 10;
 export function OverviewSection() {
-  const { request, run, busy, openTab } = useAdmin();
+  const { request, openTab } = useAdmin();
   const { data, failed, reload } = useSectionData('overview', async () => {
     const [dashboard, routing, rounds] = await Promise.all([
       request<Dashboard>('/dashboard'),
@@ -71,29 +61,9 @@ export function OverviewSection() {
     ]);
     return { dashboard, routing, rounds };
   });
-  const [assigning, setAssigning] = useState<RoutingIssue | null>(null);
-  const [reason, setReason] = useState('');
   if (!data)
     return <SectionPending name="Overview" failed={failed} onRetry={reload} />;
   const { dashboard, routing, rounds } = data;
-
-  const assign = (issue: RoutingIssue) =>
-    run(async () => {
-      const result = await request<{
-        eligibleLeadCount: number;
-        routingIssue: boolean;
-      }>(`/api/v1/questions/admin/routing-issues/${issue.id}/assign`, {
-        method: 'POST',
-        body: JSON.stringify({
-          expectedRevisionId: issue.revision_id,
-          reason: reason.trim(),
-        }),
-      });
-      await reload();
-      return result.routingIssue
-        ? 'Still waiting: no lead other than the author can review this question yet.'
-        : `Question assigned to ${result.eligibleLeadCount} lead${result.eligibleLeadCount === 1 ? '' : 's'}.`;
-    }, 'The question could not be assigned.');
 
   const waiting = (status: string) =>
     dashboard.questionCounts.find((item) => item.status === status)?.count ?? 0;
@@ -117,10 +87,10 @@ export function OverviewSection() {
         <AttentionCard
           icon={UserRoundX}
           count={dashboard.questionsWithoutLead}
-          label="Without a lead"
-          detail="No lead can review them"
-          clear="Every question has a lead"
-          action="Assign"
+          label="Needs a domain lead"
+          detail="No domain lead available to review"
+          clear="A domain lead can review each one"
+          action="View"
           onSelect={() => {
             const target = document.getElementById('routing');
             target?.scrollIntoView({ block: 'start' });
@@ -149,13 +119,14 @@ export function OverviewSection() {
 
       {routing.length > 0 && (
         <div id="routing" tabIndex={-1} className="scroll-mt-20 outline-none">
-          <SectionHeader level={3} title="Questions without a lead">
-            Give a reason and the question goes to any lead who can now review
-            it. To add a lead, open People &amp; roles.
+          <SectionHeader level={3} title="No domain lead available to review">
+            Authors and editors can’t review their own questions. Add a domain
+            lead for this scope in People &amp; roles. An admin or community
+            lead can also review these.
           </SectionHeader>
           <div className="mt-4">
             <DataTable
-              label="Questions without a lead"
+              label="Questions with no domain lead available to review"
               rows={routing}
               rowKey={(item) => item.id}
               rowName={(item) => item.title}
@@ -195,14 +166,6 @@ export function OverviewSection() {
               ]}
               actions={(item) => (
                 <>
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      setReason('');
-                      setAssigning(item);
-                    }}
-                  >
-                    <Send /> Assign to a lead
-                  </DropdownMenuItem>
                   <DropdownMenuItem
                     onSelect={() => navigate(`/questions/${item.id}`)}
                   >
@@ -369,31 +332,6 @@ export function OverviewSection() {
         </Card>
       ) : (
         <p className="field-hint">No recorded activity yet.</p>
-      )}
-
-      {assigning && (
-        <FormSheet
-          title="Assign to a lead"
-          description={assigning.title}
-          submitLabel="Assign"
-          busy={busy}
-          submitDisabled={reason.trim().length < MIN_REASON}
-          onSubmit={() => assign(assigning)}
-          onClose={() => setAssigning(null)}
-        >
-          <FormField>
-            <span>Reason</span>
-            <Textarea
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              maxLength={1000}
-              rows={4}
-            />
-            <small className="field-hint">
-              At least {MIN_REASON} characters. It is kept in the audit history.
-            </small>
-          </FormField>
-        </FormSheet>
       )}
     </section>
   );

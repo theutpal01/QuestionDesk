@@ -21,7 +21,13 @@ test('authenticated draft revision, scoped review, publication, and replacement 
   const suffix = randomUUID();
   const port = '43180';
   const server = spawn(process.execPath, ['apps/api/dist/server.js'], {
-    env: { ...process.env, HOST: '127.0.0.1', PORT: port },
+    // Set here so the suite does not depend on the caller's environment.
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: port,
+      GOOGLE_ALLOWED_DOMAINS: 'example.test',
+    },
     stdio: 'inherit',
   });
   const baseUrl = `http://127.0.0.1:${port}/api/v1`;

@@ -527,6 +527,25 @@
   .markdown-content a {
     color: var(--blue-strong);
   }
+  .markdown-content .md-image {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    max-height: 380px;
+    margin-top: 16px;
+    border-radius: var(--radius);
+    object-fit: contain;
+  }
+  .md-image-broken {
+    display: inline-block;
+    padding: 4px 10px;
+    border: 1px solid currentColor;
+    border-radius: var(--radius);
+    color: var(--warning-ink);
+    background: var(--warning-surface);
+    font-size: 0.9em;
+    font-weight: 600;
+  }
   .markdown-content code:not(pre code) {
     padding: 1px 5px;
     border-radius: 4px;

@@ -4,8 +4,11 @@ import {
   approvedBankCsv,
   approvedBankXlsx,
   candidateQuestionSchema,
+  collectImageUrls,
   parseMarkdown,
+  questionContentSchema,
   questionDraftSchema,
+  safeImageHref,
   uploadedImageSchema,
 } from '../dist/index.js';
 import { strFromU8, unzipSync } from 'fflate';
@@ -250,6 +253,122 @@ test('candidate Markdown renders common structure while keeping raw HTML inert a
   assert.ok(!blocks[3].children.some((node) => node.type === 'link'));
 });
 
+test('Markdown emphasis obeys flanking rules so identifiers and stray asterisks stay literal', () => {
+  const textOf = (nodes) =>
+    nodes
+      .map((node) =>
+        node.type === 'text'
+          ? node.value
+          : node.children
+            ? textOf(node.children)
+            : node.type === 'code'
+              ? node.value
+              : '',
+      )
+      .join('');
+  const hasType = (nodes, type) =>
+    nodes.some(
+      (node) =>
+        node.type === type ||
+        (node.children && hasType(node.children, type)),
+    );
+
+  // Underscores inside a word are literal, not emphasis.
+  const idBlocks = parseMarkdown('Set MAX_RETRY_COUNT and user_id here');
+  assert.equal(hasType(idBlocks[0].children, 'emphasis'), false);
+  assert.equal(textOf(idBlocks[0].children), 'Set MAX_RETRY_COUNT and user_id here');
+
+  // A pair of stray asterisks around spaces does not become emphasis.
+  const mathBlocks = parseMarkdown('Use 2 * 3 and 4 * 5 here');
+  assert.equal(hasType(mathBlocks[0].children, 'emphasis'), false);
+  assert.equal(textOf(mathBlocks[0].children), 'Use 2 * 3 and 4 * 5 here');
+
+  // Genuine emphasis still works.
+  const emBlocks = parseMarkdown('This is _really_ and *very* and __bold__ text');
+  assert.equal(hasType(emBlocks[0].children, 'emphasis'), true);
+  assert.equal(hasType(emBlocks[0].children, 'strong'), true);
+  const really = emBlocks[0].children.find((node) => node.type === 'emphasis');
+  assert.equal(textOf([really]), 'really');
+});
+
+test('inline images parse to image nodes with raw href preserved', () => {
+  const [paragraph] = parseMarkdown(
+    'see ![a diagram](https://i.ibb.co/x.png) here',
+  );
+  assert.deepEqual(paragraph.children, [
+    { type: 'text', value: 'see ' },
+    { type: 'image', href: 'https://i.ibb.co/x.png', alt: 'a diagram' },
+    { type: 'text', value: ' here' },
+  ]);
+
+  // The parser does not validate hosts: a bad URL is still an image node.
+  assert.deepEqual(
+    parseMarkdown('![bad](https://evil.test/x.png)')[0].children,
+    [{ type: 'image', href: 'https://evil.test/x.png', alt: 'bad' }],
+  );
+  assert.deepEqual(
+    parseMarkdown('![alt](https://i.ibb.co/x.png "t")')[0].children,
+    [{ type: 'image', href: 'https://i.ibb.co/x.png', alt: 'alt' }],
+  );
+  assert.deepEqual(parseMarkdown('![](https://i.ibb.co/x.png)')[0].children, [
+    { type: 'image', href: 'https://i.ibb.co/x.png', alt: '' },
+  ]);
+  assert.deepEqual(parseMarkdown('cost is 5! really')[0].children, [
+    { type: 'text', value: 'cost is 5! really' },
+  ]);
+});
+
+test('safeImageHref enforces the ImgBB host rule', () => {
+  assert.equal(
+    safeImageHref('https://i.ibb.co/a/b.png'),
+    'https://i.ibb.co/a/b.png',
+  );
+  for (const url of [
+    'http://i.ibb.co/x',
+    'https://ibb.co/x',
+    'https://i.ibb.co.evil.test/x',
+    'https://i.ibb.co:8443/x.png',
+    'https:i.ibb.co/x.png',
+    'javascript:alert(1)',
+    'not a url',
+  ])
+    assert.equal(safeImageHref(url), null, url);
+});
+
+test('collectImageUrls extracts every image reference in order', () => {
+  assert.deepEqual(
+    collectImageUrls(
+      'First ![one](https://i.ibb.co/1.png) and [a link](https://example.com)\n\n- ![two](https://evil.test/2.png "title")',
+    ),
+    [
+      { alt: 'one', href: 'https://i.ibb.co/1.png' },
+      { alt: 'two', href: 'https://evil.test/2.png' },
+    ],
+  );
+  assert.deepEqual(collectImageUrls('no images! [here](https://x.test)'), []);
+});
+
+test('collectImageUrls ignores image syntax that renders as code', () => {
+  const source = [
+    'Real ![real](https://i.ibb.co/real.png) and `![x](https://evil.test/x.png)`',
+    '',
+    '```',
+    '![x](https://evil.test/x.png)',
+    '```',
+  ].join('\n');
+  assert.deepEqual(collectImageUrls(source), [
+    { alt: 'real', href: 'https://i.ibb.co/real.png' },
+  ]);
+
+  // Images nested in headings, quotes, lists and formatting are all found.
+  assert.deepEqual(
+    collectImageUrls(
+      '# ![h](https://a.test/h)\n> **![q](https://a.test/q)**\n\n- _![l](https://a.test/l)_',
+    ).map((image) => image.alt),
+    ['h', 'q', 'l'],
+  );
+});
+
 test('approved-bank CSV and XLSX preserve Markdown and image links without exporting private fields or spreadsheet formulas', () => {
   const candidate = candidateQuestionSchema.parse({
     type: 'mcq',
@@ -303,5 +422,102 @@ test('approved-bank CSV and XLSX preserve Markdown and image links without expor
   assert.doesNotMatch(
     sheet,
     /<f[ >]|correctOptionId|Private explanation|Private note/,
+  );
+});
+
+const mcqWithPrompt = (prompt, options = choices) => ({
+  ...base,
+  prompt,
+  type: 'mcq',
+  answerMode: 'single',
+  options,
+  correctOptionIds: [choices[0].id],
+  explanation: '',
+});
+
+test('a non-ImgBB inline image URL is rejected on save', () => {
+  const result = questionContentSchema.safeParse(
+    mcqWithPrompt('Look: ![x](https://evil.test/x.png)'),
+  );
+  assert.equal(result.success, false);
+  assert.deepEqual(
+    result.error.issues.map(({ path, message }) => ({ path, message })),
+    [
+      {
+        path: ['prompt'],
+        message: 'Image "x" must be inserted with the image button.',
+      },
+    ],
+  );
+});
+
+test('ImgBB inline image URLs pass validation', () => {
+  assert.equal(
+    questionContentSchema.safeParse(
+      mcqWithPrompt('Look: ![x](https://i.ibb.co/x.png)'),
+    ).success,
+    true,
+  );
+});
+
+test('a non-ImgBB image in an option text is rejected', () => {
+  const options = choices.map((choice, index) =>
+    index === 2
+      ? { ...choice, text: '![y](https://evil.test/y.png)' }
+      : choice,
+  );
+  const result = questionContentSchema.safeParse(
+    mcqWithPrompt(base.prompt, options),
+  );
+  assert.equal(result.success, false);
+  assert.deepEqual(
+    result.error.issues.map(({ path, message }) => ({ path, message })),
+    [
+      {
+        path: ['options', 2, 'text'],
+        message: 'Image "y" must be inserted with the image button.',
+      },
+    ],
+  );
+});
+
+test('non-MCQ drafts reject a non-ImgBB inline image in the prompt', () => {
+  const prompt = 'Look: ![x](https://evil.test/x.png)';
+  const drafts = [
+    {
+      ...base,
+      prompt,
+      type: 'coding',
+      language: 'Python',
+      constraints: '',
+      sampleInput: '',
+      sampleOutput: '',
+      referenceSolution: '',
+      rubric: '',
+    },
+    { ...base, prompt, type: 'written', rubric: '' },
+  ];
+  for (const draft of drafts) {
+    const result = questionContentSchema.safeParse(draft);
+    assert.equal(result.success, false, draft.type);
+    assert.deepEqual(
+      result.error.issues.map((issue) => issue.path),
+      [['prompt']],
+      draft.type,
+    );
+  }
+});
+
+test('image syntax quoted as code does not block saving', () => {
+  const prompt = [
+    'Explain `![x](https://evil.test/x.png)`:',
+    '',
+    '```',
+    '![x](https://evil.test/x.png)',
+    '```',
+  ].join('\n');
+  assert.equal(
+    questionContentSchema.safeParse(mcqWithPrompt(prompt)).success,
+    true,
   );
 });

@@ -42,7 +42,12 @@ existing 94.
   become visible to all correctly-scoped leads and all admins/community leads the
   moment this ships.
 - The review queue read (`GET /reviews` region of `questions.ts`) and the lead
-  dashboard count (`dashboard.ts`) agree exactly.
+  dashboard count (`dashboard.ts`) are computed from the **same** eligibility
+  predicate. They agree up to the queue's existing `LIMIT 200`; above 200 the
+  count may exceed the shown rows (see Decisions — the cap is accepted, not a
+  new paging feature).
+- A newly eligible reviewer can **open** a visible question and its history, not
+  just see it in the list.
 - An `ADMIN`/`COMMUNITY_LEAD` filing a lead-stage decision counts as *the* lead
   review and advances the question to `PENDING_ADMIN` (my call; see Decisions).
 
@@ -130,12 +135,19 @@ when the current user may review question `q`:
        AND (
          ra.role IN ('ADMIN','COMMUNITY_LEAD')                       -- org-wide (B)
          OR (ra.role = 'DOMAIN_LEAD' AND (
-              (ra.scope = 'R0_GENERAL'  AND ra.domain_id    = q.domain_id)
-           OR (ra.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = q.subdomain_id)
-         ))                                                          -- scoped (A)
+              (rd.code = 'R0' AND ra.scope = 'R0_GENERAL'  AND ra.domain_id    = q.domain_id)
+           OR (rd.code = 'R1' AND ra.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = q.subdomain_id)
+         ))                                                          -- scoped (A), gated on round
        )
    )
 ```
+
+**The DOMAIN_LEAD branch is gated on the question's round** (`rd.code`, already
+joined in every query as `rounds`) as well as scope — correcting an earlier
+draft that matched the R0 branch on `domain_id` alone, which would have let an
+R0 domain lead see/approve R1 questions in the same domain. This mirrors the
+existing round gating in `routeToLeadReview` (`$1 = 'R0'` / `$1 = 'R1'`),
+`approvedBankAccess`, and `canLeadAdministerQuestion`.
 
 The enabled/allowlist gate is **not** re-checked here; it is enforced at
 authentication, so any user reaching these endpoints already passed it (matching
@@ -153,6 +165,22 @@ Apply the identical rewrite so the count equals the queue size. Gate stays
 `isLead || isAdmin` (community leads already fall under the admin-ish path per
 `dashboard.ts:17`; verify community leads are counted — adjust the gate if
 needed so `COMMUNITY_LEAD` gets a count).
+
+### 3b. Open + history read access — `getReadableQuestion` (`questions.ts` ~2193-2262)
+
+This fourth site (missed in the first draft) serves `GET /:id` and
+`GET /:id/history`, which `ReviewPage.tsx` calls to open a queue item and load
+its history. For non-admins it still requires an uncompleted `review_assignments`
+row, so once rows stop being written a newly eligible lead would see the item in
+the list but get a 404 on open and "history could not be loaded". Apply the same
+role+scope predicate here for the `PENDING_LEAD` case, and ensure `ADMIN` /
+`COMMUNITY_LEAD` go through the existing admin read path (confirm the admin check
+here treats `COMMUNITY_LEAD` like `ADMIN`, as `dashboard.ts` does).
+
+Read access tracks status exactly as today: a lead can open a question **while it
+is `PENDING_LEAD`**; once it advances (status leaves `PENDING_LEAD`, i.e. the
+old `completed_at` moment) a domain lead no longer opens it, which preserves
+current behavior. Admins retain their existing broader read access.
 
 ### 4. Lead-review gate — `handleReview`, stage `LEAD` (`questions.ts:1585-1600`)
 
@@ -195,8 +223,18 @@ callers (submit `:2168` area, resubmit `:2250` area) keep working unchanged.
 ### 7. Web
 
 - Keep the lead review queue and dashboard as-is (they consume the same API).
-- Remove or disable the routing-issues *assign* button/flow if the endpoint is
-  retired; keep the routing-issues list as a read-only diagnostic.
+- **Two-person safeguard (confirmed):** in the review UI, clearly distinguish a
+  **lead-stage** item from an **admin-stage** item (today the same Approve button
+  is driven off status), and on a **lead-stage** approve show a confirmation such
+  as "This is the LEAD review — a different administrator must give final
+  approval." This is a UX guard on top of the server's existing
+  `SECOND_REVIEWER_REQUIRED` enforcement; it exists because admins/community leads
+  now see every pending-lead item and could otherwise spend their final-approval
+  eligibility by accident, stranding questions in `PENDING_ADMIN` when few admins
+  exist. The server still enforces the rule regardless.
+- **Retire the routing-issues assign control (confirmed):** remove the
+  per-question *assign* button; keep the routing-issues list as a read-only
+  "these scopes have no domain lead" diagnostic.
 
 ### 8. Tests (node:test)
 
@@ -212,7 +250,11 @@ Add/adjust workflow coverage:
   (`SECOND_REVIEWER_REQUIRED`).
 - First reviewer to decide advances the question; it then disappears from other
   reviewers' queues (status no longer `PENDING_LEAD`).
-- Dashboard count equals queue size for a lead, a community lead, and an admin.
+- A newly eligible domain lead can open a visible question (`GET /:id`) and load
+  its history; after the question advances past `PENDING_LEAD`, a domain lead can
+  no longer open it.
+- Dashboard count equals queue size for a lead, a community lead, and an admin
+  (for a working set under the `LIMIT 200` cap).
 - Routing-issues list/count = questions with no eligible domain lead for their
   scope.
 
@@ -221,22 +263,28 @@ Add/adjust workflow coverage:
 1. **Admin/community lead lead-stage decision counts as the lead approval** and
    advances to `PENDING_ADMIN`. The existing admin second-reviewer guard prevents
    the same person also giving the admin decision. (Follows from your "A and B
-   both".)
-2. **Routing-issues `assign` endpoint/flow is retired** (manual per-question
-   assignment no longer makes sense); the list stays as a read-only
-   "no domain lead for this scope" diagnostic. — *This is the one I'd most like
-   you to confirm; the alternative is keeping a repurposed assign action.*
+   both".) **Confirmed** to add a UI safeguard — lead/admin stage labelling plus a
+   confirmation on a lead-stage approve — so an admin does not spend their
+   final-approval eligibility by accident (§7).
+2. **Routing-issues `assign` endpoint/flow is retired** (confirmed); the list
+   stays as a read-only "no domain lead for this scope" diagnostic.
 3. **No data migration.** The 94 light up automatically. The inert rows
    (`utpal`'s 94, `gdg`'s 49) stop affecting anything; deleting `gdg`'s orphaned
    rows is optional hygiene you can run separately and is out of scope here.
 4. **routing-issue flag = "no eligible domain lead"** (ignoring the admin/community
    fallback) so scope-coverage gaps still surface.
+5. **The queue's `LIMIT 200` is accepted as-is.** Above 200 pending items the
+   dashboard count can exceed the shown rows; paging/raising the limit is a
+   possible later follow-up, not part of this change.
+6. **Open/history read access tracks `PENDING_LEAD` status** (preserving today's
+   effective behavior) — a domain lead opens a question only while it is pending
+   lead review.
 
 ## What's left to the builder
 
 - Exact SQL phrasing of the shared predicate and whether to express it as a
   reusable string constant vs inline in each of the three queries.
-- Whether to delete the routing-issues assign route + web control outright or
-  leave a tombstone response (per Decision 2's resolution).
+- Retiring the assign action is confirmed; whether to delete the route + web
+  control outright or leave a tombstone (410/409) response is the builder's call.
 - Whether to keep or drop the now-vestigial LEAD `completed_at` update.
 - Confirming the `dashboard.ts` lead-count gate includes `COMMUNITY_LEAD`.

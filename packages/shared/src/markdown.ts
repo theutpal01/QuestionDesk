@@ -160,12 +160,19 @@ function safeMarkdownHref(value: string): string | null {
   }
 }
 
-/** Return the URL only when it is an HTTPS ImgBB-hosted image, else null. */
+/**
+ * Return the canonical URL only for an HTTPS ImgBB-hosted image, else null.
+ * The `//` is required: `new URL` accepts `https:i.ibb.co/x`, but a browser
+ * resolves that shorthand against the page's own origin.
+ */
 export function safeImageHref(url: string): string | null {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'https:' && parsed.hostname === 'i.ibb.co'
-      ? url
+    // `host` includes any non-default port, so `:8443` is rejected.
+    return /^https:\/\//i.test(url) &&
+      parsed.protocol === 'https:' &&
+      parsed.host === 'i.ibb.co'
+      ? parsed.href
       : null;
   } catch {
     return null;

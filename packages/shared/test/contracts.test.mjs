@@ -326,6 +326,8 @@ test('safeImageHref enforces the ImgBB host rule', () => {
     'http://i.ibb.co/x',
     'https://ibb.co/x',
     'https://i.ibb.co.evil.test/x',
+    'https://i.ibb.co:8443/x.png',
+    'https:i.ibb.co/x.png',
     'javascript:alert(1)',
     'not a url',
   ])

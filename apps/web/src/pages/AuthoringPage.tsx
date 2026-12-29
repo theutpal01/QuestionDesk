@@ -137,6 +137,39 @@ function altFromFile(file: File) {
   return name.trim().slice(0, 250) || 'Question image';
 }
 
+/**
+ * If `text` is a single http(s) URL whose path ends in a supported image
+ * extension (.png/.jpg/.jpeg/.webp, case-insensitive, ignoring ?query/#hash),
+ * returns the parsed URL; otherwise null. Only such URLs are intercepted on
+ * paste, so ordinary link pastes stay as text.
+ */
+function imageUrlFromText(text: string): URL | null {
+  const trimmed = text.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (!/\.(png|jpe?g|webp)$/i.test(url.pathname)) return null;
+  return url;
+}
+
+/** Alt text from an image URL's filename (no extension); never empty. */
+function altFromImageUrl(url: URL): string {
+  const name = url.pathname.split('/').pop() ?? '';
+  let decoded = name;
+  try {
+    decoded = decodeURIComponent(name);
+  } catch {
+    /* keep the raw name */
+  }
+  const base = decoded.replace(/\.[^.]*$/, '').replace(/\]/g, '').trim();
+  return base.slice(0, 250) || 'Question image';
+}
+
 function ImageUploadField({
   label,
   iconOnly = false,
@@ -803,6 +836,60 @@ export function AuthoringPage() {
       uploadInlineImage(file, (image) =>
         insertImageReference(image, altFromFile(file)),
       );
+  }
+
+  /**
+   * Re-hosts a pasted external image URL through the server, which fetches it
+   * once (SSRF-hardened) and uploads it to ImgBB, then inserts the hosted
+   * reference. The raw URL is never inserted directly.
+   */
+  async function ingestImageUrl(url: URL) {
+    if (auth.status !== 'signed_in') return;
+    try {
+      const response = await fetch('/api/v1/attachments/image-from-url', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CSRF-Token': auth.csrfToken,
+        },
+        body: JSON.stringify({ url: url.toString() }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        data?: {
+          url?: string;
+          mediaType?: UploadedImage['mediaType'];
+          byteSize?: number;
+        };
+        error?: { message?: string };
+      };
+      if (
+        response.status !== 201 ||
+        !result.data?.url ||
+        !result.data.mediaType ||
+        typeof result.data.byteSize !== 'number'
+      ) {
+        notifyError(
+          result.error?.message ??
+            'The image could not be added. Check the URL and try again.',
+        );
+        return;
+      }
+      const alt = altFromImageUrl(url);
+      insertImageReference(
+        {
+          url: result.data.url,
+          mediaType: result.data.mediaType,
+          byteSize: result.data.byteSize,
+          altText: alt,
+        },
+        alt,
+      );
+    } catch {
+      notifyError(
+        'The image could not be added. Check your connection and try again.',
+      );
+    }
   }
 
   function insertPendingImage(key: string) {
@@ -1854,9 +1941,19 @@ export function AuthoringPage() {
                       const images = Array.from(
                         event.clipboardData.files,
                       ).filter((file) => file.type.startsWith('image/'));
-                      if (!images.length) return;
+                      if (images.length) {
+                        event.preventDefault();
+                        insertImageFiles(images);
+                        return;
+                      }
+                      // No image file: a single pasted image-extension URL is
+                      // fetched and re-hosted. Any other text pastes normally.
+                      const imageUrl = imageUrlFromText(
+                        event.clipboardData.getData('text/plain'),
+                      );
+                      if (!imageUrl) return;
                       event.preventDefault();
-                      insertImageFiles(images);
+                      void ingestImageUrl(imageUrl);
                     }}
                     onDragOver={(event) => {
                       // Without this a dropped file never reaches onDrop.

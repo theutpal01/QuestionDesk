@@ -20,6 +20,7 @@ import {
   ImgBBRejectedError,
   uploadImageToImgBB,
 } from './image-upload.js';
+import { fetchRemoteImage, RemoteImageError } from './image-fetch.js';
 
 const app = express();
 const port = Number(process.env.PORT ?? 3000);
@@ -268,6 +269,101 @@ app.post(
   },
 );
 
+// Re-hosts an author-supplied EXTERNAL image URL: the server fetches it once
+// (SSRF-hardened in image-fetch) and uploads the bytes to ImgBB. The original
+// URL is never echoed back to the client as the image.
+const imageFromUrlBody = express.json({ limit: '2kb' });
+app.post(
+  '/api/v1/attachments/image-from-url',
+  requireAuth,
+  rateLimit('image-from-url-ip', 60, 3600),
+  rateLimit('image-from-url-user', 20, 3600, 'user'),
+  (request, response, next) => {
+    if (!imgbbApiKey) {
+      response.status(503).json({
+        error: {
+          code: 'UPLOAD_NOT_CONFIGURED',
+          message:
+            'Configure IMGBB_API_KEY on the API server to enable image uploads.',
+        },
+      });
+      return;
+    }
+    imageFromUrlBody(request, response, (parseError) => {
+      if (parseError) return next(parseError);
+      void (async () => {
+        const body: unknown = request.body;
+        const url =
+          typeof body === 'object' && body !== null && 'url' in body
+            ? (body as { url: unknown }).url
+            : undefined;
+        if (typeof url !== 'string') {
+          response.status(400).json({
+            error: {
+              code: 'INVALID_URL',
+              message: 'Provide a valid image URL.',
+            },
+          });
+          return;
+        }
+        try {
+          const { bytes, mediaType } = await fetchRemoteImage(url);
+          const hostedUrl = await uploadImageToImgBB(
+            bytes,
+            mediaType,
+            imgbbApiKey,
+          );
+          response
+            .status(201)
+            .json({ data: { url: hostedUrl, mediaType, byteSize: bytes.length } });
+        } catch (error) {
+          // Treat ANY thrown value as failure. A redirect or timeout from the
+          // real fetch throws a generic TypeError/DOMException, not a
+          // RemoteImageError, and is caught by the final branch. Never leak the
+          // fetched URL or internal error text to the client.
+          if (error instanceof RemoteImageError) {
+            const mapped = {
+              BAD_URL: [400, 'INVALID_URL', 'Provide a valid image URL.'],
+              BLOCKED_HOST: [
+                400,
+                'BLOCKED_HOST',
+                'That image host is not allowed.',
+              ],
+              TOO_LARGE: [
+                413,
+                'IMAGE_TOO_LARGE',
+                'Images must be 5 MB or smaller.',
+              ],
+              NOT_IMAGE: [
+                415,
+                'UNSUPPORTED_IMAGE_TYPE',
+                'Use a PNG, JPEG, or WebP image.',
+              ],
+            } as const;
+            const [status, code, message] = mapped[error.code];
+            response.status(status).json({ error: { code, message } });
+          } else if (error instanceof ImgBBRejectedError) {
+            response.status(502).json({
+              error: {
+                code: 'IMAGE_PROVIDER_FAILED',
+                message: 'ImgBB could not store the image. Retry the upload.',
+              },
+            });
+          } else {
+            response.status(502).json({
+              error: {
+                code: 'IMAGE_FETCH_FAILED',
+                message:
+                  'The image could not be fetched. Check the URL and try again.',
+              },
+            });
+          }
+        }
+      })();
+    });
+  },
+);
+
 app.use((_request, response) =>
   response.status(404).json({
     error: {
@@ -293,7 +389,9 @@ const errors: ErrorRequestHandler = (error, request, response, _next) => {
     'status' in error &&
     error.status === 413
   ) {
-    const isImageUpload = request.path === '/api/v1/attachments/image';
+    const isImageUpload =
+      request.path === '/api/v1/attachments/image' ||
+      request.path === '/api/v1/attachments/image-from-url';
     response.status(413).json({
       error: {
         code: isImageUpload ? 'IMAGE_TOO_LARGE' : 'REQUEST_TOO_LARGE',

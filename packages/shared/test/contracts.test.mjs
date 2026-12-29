@@ -6,6 +6,7 @@ import {
   candidateQuestionSchema,
   collectImageUrls,
   parseMarkdown,
+  questionContentSchema,
   questionDraftSchema,
   safeImageHref,
   uploadedImageSchema,
@@ -421,5 +422,61 @@ test('approved-bank CSV and XLSX preserve Markdown and image links without expor
   assert.doesNotMatch(
     sheet,
     /<f[ >]|correctOptionId|Private explanation|Private note/,
+  );
+});
+
+const mcqWithPrompt = (prompt, options = choices) => ({
+  ...base,
+  prompt,
+  type: 'mcq',
+  answerMode: 'single',
+  options,
+  correctOptionIds: [choices[0].id],
+  explanation: '',
+});
+
+test('a non-ImgBB inline image URL is rejected on save', () => {
+  const result = questionContentSchema.safeParse(
+    mcqWithPrompt('Look: ![x](https://evil.test/x.png)'),
+  );
+  assert.equal(result.success, false);
+  assert.deepEqual(
+    result.error.issues.map(({ path, message }) => ({ path, message })),
+    [
+      {
+        path: ['prompt'],
+        message: 'Image "x" must be inserted with the image button.',
+      },
+    ],
+  );
+});
+
+test('ImgBB inline image URLs pass validation', () => {
+  assert.equal(
+    questionContentSchema.safeParse(
+      mcqWithPrompt('Look: ![x](https://i.ibb.co/x.png)'),
+    ).success,
+    true,
+  );
+});
+
+test('a non-ImgBB image in an option text is rejected', () => {
+  const options = choices.map((choice, index) =>
+    index === 2
+      ? { ...choice, text: '![y](https://evil.test/y.png)' }
+      : choice,
+  );
+  const result = questionContentSchema.safeParse(
+    mcqWithPrompt(base.prompt, options),
+  );
+  assert.equal(result.success, false);
+  assert.deepEqual(
+    result.error.issues.map(({ path, message }) => ({ path, message })),
+    [
+      {
+        path: ['options', 2, 'text'],
+        message: 'Image "y" must be inserted with the image button.',
+      },
+    ],
   );
 });

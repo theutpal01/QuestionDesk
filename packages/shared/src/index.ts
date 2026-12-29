@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { collectImageUrls, safeImageHref } from './markdown.js';
 export {
   collectImageUrls,
   parseMarkdown,
@@ -218,7 +219,23 @@ export const questionContentSchema = z.discriminatedUnion('type', [
     type: z.literal('written'),
     rubric: z.string().max(10_000),
   }),
-]);
+]).superRefine((question, context) => {
+  const fields: { path: (string | number)[]; markdown: string }[] = [
+    { path: ['prompt'], markdown: question.prompt },
+  ];
+  if ('options' in question)
+    question.options.forEach((option, index) =>
+      fields.push({ path: ['options', index, 'text'], markdown: option.text }),
+    );
+  for (const { path, markdown } of fields)
+    for (const { alt, href } of collectImageUrls(markdown))
+      if (safeImageHref(href) === null)
+        context.addIssue({
+          code: 'custom',
+          path,
+          message: `Image "${alt}" must be inserted with the image button.`,
+        });
+});
 export type QuestionContent = z.infer<typeof questionContentSchema>;
 export const questionDraftSchema = z
   .object({

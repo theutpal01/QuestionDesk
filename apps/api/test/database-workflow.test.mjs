@@ -1519,6 +1519,9 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       );
       const visAdmin = await seed('admin', ['ADMIN', 'NONE']);
       const community = await seed('community', ['COMMUNITY_LEAD', 'NONE']);
+      // Members may hold a review scope without being a lead.
+      const r0Member = await seed('r0-member', ['MEMBER', ...r0Scope]);
+      const r1Member = await seed('r1-member', ['MEMBER', ...r1Scope]);
 
       const created = [];
       const pendingLead = async (email, round) => {
@@ -1581,6 +1584,8 @@ test('authenticated draft revision, scoped review, publication, and replacement 
           [otherR0Lead, []],
           [r1Lead, [r1]],
           [otherR1Lead, []],
+          [r0Member, []],
+          [r1Member, []],
           [leadX, [r0]],
           [visAdmin, [r0, r1, authoredByX, editedByX.id]],
           [community, [r0, r1, authoredByX, editedByX.id]],

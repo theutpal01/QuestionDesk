@@ -51,11 +51,24 @@ test('isBlockedAddress flags loopback/private/link-local/metadata ranges', () =>
     'fe80::1',
     '::ffff:169.254.169.254',
     '::ffff:127.0.0.1',
+    // IPv4-compatible ::/96 embedding a blocked IPv4
+    '::127.0.0.1',
+    // NAT64 well-known prefix 64:ff9b::/96 embedding blocked IPv4s
+    '64:ff9b::7f00:1', // 127.0.0.1
+    '64:ff9b::a9fe:a9fe', // 169.254.169.254 (metadata)
   ]) {
     assert.equal(isBlockedAddress(ip), true, `${ip} should be blocked`);
   }
 
-  for (const ip of ['93.184.216.34', '8.8.8.8', '2606:4700:4700::1111']) {
+  for (const ip of [
+    '93.184.216.34',
+    '8.8.8.8',
+    '2606:4700:4700::1111',
+    // public global-unicast IPv6 must not be over-blocked by the ::/96 decode
+    '2001:4860:4860::8888',
+    // NAT64-embedded PUBLIC IPv4 (8.8.8.8) must stay allowed
+    '64:ff9b::808:808',
+  ]) {
     assert.equal(isBlockedAddress(ip), false, `${ip} should be public`);
   }
 });

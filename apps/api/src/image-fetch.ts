@@ -119,6 +119,25 @@ export function isBlockedAddress(ip: string): boolean {
     if (allZeroUpTo(10) && bytes[10] === 0xff && bytes[11] === 0xff) {
       return isBlockedIPv4([bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!]);
     }
+    // NAT64 well-known prefix 64:ff9b::/96 -> evaluate the embedded IPv4.
+    // A dual-stack resolver can hand back such an address for an internal
+    // host, so the embedded low-32-bit IPv4 must be range-checked.
+    if (
+      bytes[0] === 0x00 &&
+      bytes[1] === 0x64 &&
+      bytes[2] === 0xff &&
+      bytes[3] === 0x9b &&
+      bytes.slice(4, 12).every((b) => b === 0)
+    ) {
+      return isBlockedIPv4([bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!]);
+    }
+    // IPv4-compatible ::/96 (high 96 bits zero) -> evaluate the embedded IPv4.
+    // :: (unspecified) and ::1 (loopback) are already handled above, so any
+    // remaining ::a.b.c.d is a deprecated IPv4-compatible address whose
+    // embedded IPv4 must be range-checked (e.g. ::127.0.0.1 -> loopback).
+    if (allZeroUpTo(12)) {
+      return isBlockedIPv4([bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!]);
+    }
     // fc00::/7 (unique-local)
     if ((bytes[0]! & 0xfe) === 0xfc) return true;
     // fe80::/10 (link-local)

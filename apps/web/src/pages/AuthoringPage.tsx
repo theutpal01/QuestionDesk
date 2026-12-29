@@ -138,10 +138,13 @@ function altFromFile(file: File) {
 }
 
 /**
- * If `text` is a single http(s) URL whose path ends in a supported image
+ * If `text` is a single https URL whose path ends in a supported image
  * extension (.png/.jpg/.jpeg/.webp, case-insensitive, ignoring ?query/#hash),
  * returns the parsed URL; otherwise null. Only such URLs are intercepted on
- * paste, so ordinary link pastes stay as text.
+ * paste, so ordinary link pastes stay as text. The server only ingests https
+ * (an http URL is rejected as BAD_URL), so http image links are deliberately
+ * NOT intercepted here — they paste as literal text rather than being
+ * swallowed into a failed ingest.
  */
 function imageUrlFromText(text: string): URL | null {
   const trimmed = text.trim();
@@ -152,7 +155,7 @@ function imageUrlFromText(text: string): URL | null {
   } catch {
     return null;
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.protocol !== 'https:') return null;
   if (!/\.(png|jpe?g|webp)$/i.test(url.pathname)) return null;
   return url;
 }

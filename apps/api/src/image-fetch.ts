@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { lookup as dnsLookup } from 'node:dns/promises';
+import { Agent } from 'undici';
 import { hasImageSignature } from './image-upload.js';
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -133,6 +134,42 @@ async function defaultLookup(host: string): Promise<string[]> {
   return results.map((entry) => entry.address);
 }
 
+// Pins the real connection to IP addresses we have vetted. The pre-check in
+// fetchRemoteImage and the actual connection each resolve DNS independently;
+// without this a hostile resolver could answer the pre-check with a public IP
+// and then hand the socket an internal one (DNS-rebinding TOCTOU). undici's
+// connect.lookup runs the resolution that the connection actually uses, and we
+// reject the connection if ANY resolved address is blocked (or none resolve),
+// so check and connect share one resolution.
+function pinnedDispatcher(): Agent {
+  return new Agent({
+    connect: {
+      lookup: (hostname, options, callback) => {
+        dnsLookup(hostname, { all: true }).then(
+          (addresses) => {
+            if (
+              addresses.length === 0 ||
+              addresses.some((entry) => isBlockedAddress(entry.address))
+            ) {
+              callback(new Error('Host resolves to a blocked address.'), '');
+              return;
+            }
+            // Honor whichever shape the caller asked for: the all-addresses
+            // array (Happy Eyeballs) or a single vetted address + family.
+            if (options.all) {
+              callback(null, addresses);
+            } else {
+              const first = addresses[0]!;
+              callback(null, first.address, first.family);
+            }
+          },
+          (error: NodeJS.ErrnoException) => callback(error, ''),
+        );
+      },
+    },
+  });
+}
+
 function toAllowedMediaType(contentType: string | null): AllowedMediaType | null {
   if (contentType === null) return null;
   const value = contentType.split(';')[0]?.trim().toLowerCase();
@@ -199,23 +236,44 @@ export async function fetchRemoteImage(
     }
   }
 
-  // redirect: 'error' makes the default global fetch reject any redirect, so
-  // an allowed host cannot 302 to an internal one. The injected fetchImpl in
-  // tests does not exercise this property.
-  const response = await fetchImpl(parsed.toString(), {
-    redirect: 'error',
-    signal: AbortSignal.timeout(20_000),
-  });
+  // Pin the connection to vetted IPs on the real path only. Injected fetchImpl
+  // (tests) does not get a dispatcher, so those paths are unaffected.
+  const dispatcher =
+    deps?.fetchImpl === undefined ? pinnedDispatcher() : undefined;
+  try {
+    // redirect: 'error' makes the default global fetch reject any redirect, so
+    // an allowed host cannot 302 to an internal one. The injected fetchImpl in
+    // tests does not exercise this property.
+    const response = await fetchImpl(parsed.toString(), {
+      redirect: 'error',
+      signal: AbortSignal.timeout(20_000),
+      // The global fetch's RequestInit types `dispatcher` via `undici-types`,
+      // a separate declaration from the installed `undici`; the cast bridges
+      // the two structurally-identical Dispatcher types.
+      ...(dispatcher
+        ? {
+            dispatcher:
+              dispatcher as unknown as NonNullable<RequestInit['dispatcher']>,
+          }
+        : {}),
+    });
 
-  const mediaType = toAllowedMediaType(response.headers.get('content-type'));
-  if (mediaType === null) {
-    throw new RemoteImageError('NOT_IMAGE', 'Unsupported content type.');
+    const mediaType = toAllowedMediaType(response.headers.get('content-type'));
+    if (mediaType === null) {
+      throw new RemoteImageError('NOT_IMAGE', 'Unsupported content type.');
+    }
+
+    const bytes = await readCapped(response);
+    if (!hasImageSignature(bytes, mediaType)) {
+      throw new RemoteImageError(
+        'NOT_IMAGE',
+        'Bytes do not match an image signature.',
+      );
+    }
+
+    return { bytes, mediaType };
+  } finally {
+    // Per-call agent: tear it down so it does not keep sockets alive.
+    if (dispatcher) void dispatcher.destroy();
   }
-
-  const bytes = await readCapped(response);
-  if (!hasImageSignature(bytes, mediaType)) {
-    throw new RemoteImageError('NOT_IMAGE', 'Bytes do not match an image signature.');
-  }
-
-  return { bytes, mediaType };
 }

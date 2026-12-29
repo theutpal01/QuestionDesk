@@ -297,7 +297,9 @@ app.post(
           typeof body === 'object' && body !== null && 'url' in body
             ? (body as { url: unknown }).url
             : undefined;
-        if (typeof url !== 'string') {
+        // The global JSON parser accepts up to 256kb, so bound the url here
+        // rather than rely on the (no-op) route-level 2kb parser.
+        if (typeof url !== 'string' || url.length > 2048) {
           response.status(400).json({
             error: {
               code: 'INVALID_URL',

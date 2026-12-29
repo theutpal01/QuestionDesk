@@ -186,6 +186,7 @@ export function ReviewPage() {
   const items = queue ?? [];
   const position = items.findIndex((item) => item.id === selectedId);
   const selected = items[position] ?? null;
+  const isFinal = selected?.status === 'PENDING_ADMIN';
   const feedback = selected ? (feedbackById[selected.id] ?? '') : '';
   const currentRevision = history?.revisions.find(
     (revision) => revision.id === selected?.revisionId,
@@ -313,11 +314,10 @@ export function ReviewPage() {
       return;
     }
     setFeedbackError('');
-    const final = decided.status === 'PENDING_ADMIN';
     // A UX guard only: the server enforces the second reviewer.
     if (
       decision === 'APPROVE' &&
-      !final &&
+      !isFinal &&
       !(await confirmAction({
         title: 'Approve as lead?',
         message: `This is the LEAD review of “${decided.title}” — a different administrator still has to give final approval.`,
@@ -328,7 +328,7 @@ export function ReviewPage() {
     setBusy(decision);
     try {
       const response = await fetch(
-        `/api/v1/questions/${decided.id}/${final ? 'admin-review' : 'lead-review'}`,
+        `/api/v1/questions/${decided.id}/${isFinal ? 'admin-review' : 'lead-review'}`,
         {
           method: 'POST',
           credentials: 'include',
@@ -353,7 +353,7 @@ export function ReviewPage() {
       }
       setNotice(
         decision === 'APPROVE'
-          ? final
+          ? isFinal
             ? `Published “${decided.title}”. Google Sheets sync is queued.`
             : `Approved “${decided.title}”. An administrator reviews it next.`
           : decision === 'REQUEST_CHANGES'
@@ -493,9 +493,7 @@ export function ReviewPage() {
                   </p>
                 </div>
                 <Badge variant="outline">
-                  {selected.status === 'PENDING_ADMIN'
-                    ? 'Admin review (final)'
-                    : 'Lead review'}
+                  {isFinal ? 'Admin review (final)' : 'Lead review'}
                 </Badge>
                 <StatusChip status={selected.status} />
                 <div className="queue-steps">
@@ -658,7 +656,7 @@ export function ReviewPage() {
                   </Button>
                   <Hint
                     text={
-                      selected.status === 'PENDING_ADMIN'
+                      isFinal
                         ? 'Publishes to the question bank and queues the Google Sheets export'
                         : 'Sends the question to an administrator for the final review'
                     }
@@ -668,9 +666,7 @@ export function ReviewPage() {
                       busy={Boolean(busy)}
                       onClick={() => void decide('APPROVE')}
                     >
-                      {selected.status === 'PENDING_ADMIN'
-                        ? 'Approve and publish'
-                        : 'Approve'}
+                      {isFinal ? 'Approve and publish' : 'Approve'}
                     </Button>
                   </Hint>
                 </div>

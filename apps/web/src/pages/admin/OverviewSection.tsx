@@ -120,8 +120,9 @@ export function OverviewSection() {
       {routing.length > 0 && (
         <div id="routing" tabIndex={-1} className="scroll-mt-20 outline-none">
           <SectionHeader level={3} title="No domain lead available to review">
-            Authors and editors can’t review their own questions. Add another
-            domain lead in People &amp; roles.
+            Authors and editors can’t review their own questions. Add a domain
+            lead for this scope in People &amp; roles. An admin or community
+            lead can also review these.
           </SectionHeader>
           <div className="mt-4">
             <DataTable

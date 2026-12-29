@@ -25,7 +25,7 @@ Do not open the platform to members until each item is complete:
 3. From a trusted operator environment, run `npm run db:migrate` with production `DATABASE_URL`. Confirm `/api/v1/ready` returns HTTP 200 and `schema: ready`.
 4. Set `INITIAL_ADMIN_EMAIL` only for `npm run db:bootstrap-admin`. The script refuses if any administrator already exists.
 5. Sign in through Google as that account; verify the allowlist and MEMBER/ADMIN roles. Remove the bootstrap variable.
-6. Configure allowlist, scoped leads, and explicit contribution policies in the admin console. Resolve routing issues by adding an eligible lead and using the audited assignment action; never bypass lead review.
+6. Configure allowlist, scoped leads, and explicit contribution policies in the admin console. Resolve routing issues by granting a domain-lead role for the scope in People & roles (effective immediately); admins and community leads can also perform the lead review. Never bypass lead review.
 7. If Sheets is enabled, configure its service identity, spreadsheet, two tabs, and export selections. Test the connection, then verify an approved question creates one sync job and an idempotent row.
 8. Upload a non-sensitive PNG/JPEG/WebP under 5 MiB and confirm its public URL renders in candidate preview with alt text. Confirm no private evaluation content is shown.
 
@@ -55,7 +55,7 @@ Verify row counts and referential integrity, run the API against the restored da
 ## Routine operations
 
 - Monitor `/api/v1/health` for process status and `/api/v1/ready` for database/schema readiness. A readiness failure does not authorize skipping migrations or reviews.
-- Review admin routing issues. Add a scoped lead, then use the audited routing action. A missing eligible lead must never bypass lead review.
+- Review admin routing issues (questions with no eligible domain lead). Grant a domain-lead role for the scope in People & roles (effective immediately); admins and community leads can also perform the lead review. A missing domain lead must never bypass lead review.
 - Review contribution policies before each recruitment round; do not rely on implicit values for minimums, counting rule, dates, timezone, or late submissions.
 - Monitor Sheets jobs. Check credentials, tabs, and permissions before retrying. Approval remains authoritative if Sheets is unavailable; retries must not create duplicate rows.
 - Treat ImgBB URLs as public. If an image must be removed, use the provider’s controls; the portal does not retain an ImgBB deletion credential/link.

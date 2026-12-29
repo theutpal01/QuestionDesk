@@ -47,7 +47,7 @@ npm run typecheck
 npm run build
 ```
 
-Create at least one enabled contribution policy for each round and scope that should accept work. Each policy requires an explicit minimum, selected counting rule, timezone, late-submission behavior, and post-deadline revision behavior; blank opening/deadline fields mean no scheduled opening/deadline. Assign one or more R0 general leads and R1 technical subdomain leads. Questions without an eligible nonauthor lead remain pending and appear in the admin routing-issues view.
+Create at least one enabled contribution policy for each round and scope that should accept work. Each policy requires an explicit minimum, selected counting rule, timezone, late-submission behavior, and post-deadline revision behavior; blank opening/deadline fields mean no scheduled opening/deadline. Assign one or more R0 general leads and R1 technical subdomain leads. Questions without an eligible domain lead (someone other than the author and current editor) remain pending and appear in the admin routing-issues view. Granting a domain-lead role for the scope takes effect immediately; admins and community leads can also perform the lead review, with final approval from a different administrator.
 
 ## Image handling
 

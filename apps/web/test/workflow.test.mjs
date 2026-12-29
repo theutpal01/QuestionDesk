@@ -36,6 +36,7 @@ const [
   history,
   each,
   bank,
+  insertImage,
 ] = await Promise.all(
   [
     'status',
@@ -52,6 +53,7 @@ const [
     'history',
     'run-each',
     'bank-filter',
+    'insert-image',
   ].map(load),
 );
 
@@ -443,5 +445,23 @@ assert.deepEqual(tried, ['a', 'b', 'c']);
     ),
   );
 }
+
+// Inline image insertion at the caret
+assert.deepEqual(insertImage.insertAtCursor('ab', 1, 1, 'X'), {
+  value: 'aXb',
+  caret: 2,
+});
+assert.deepEqual(insertImage.insertAtCursor('abc', 0, 2, 'Z'), {
+  value: 'Zc',
+  caret: 1,
+});
+assert.equal(
+  insertImage.imageMarkdown('a ] b\nc', 'https://i.ibb.co/x.png'),
+  '![a  b c](https://i.ibb.co/x.png)',
+);
+assert.equal(
+  insertImage.imageMarkdown('x', 'https://i.ibb.co/a/(1).png'),
+  '![x](https://i.ibb.co/a/%281%29.png)',
+);
 
 console.log('Web workflow helpers passed.');

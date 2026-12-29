@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import {
   parseMarkdown,
+  safeImageHref,
   type MarkdownBlock,
   type MarkdownInline,
 } from '@gdg/shared/markdown';
@@ -80,6 +81,28 @@ function renderInline(nodes: MarkdownInline[]): ReactNode[] {
             {renderInline(node.children)}
           </a>
         );
+      case 'image': {
+        const src = safeImageHref(node.href);
+        return src ? (
+          <img
+            key={index}
+            src={src}
+            alt={node.alt}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="md-image"
+          />
+        ) : (
+          <span
+            key={index}
+            className="md-image-broken"
+            role="img"
+            aria-label="Image can't be shown"
+          >
+            ⚠ Image can't be shown — use Insert image
+          </span>
+        );
+      }
     }
   });
 }

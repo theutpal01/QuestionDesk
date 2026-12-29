@@ -1,6 +1,8 @@
 import { z } from 'zod';
 export {
+  collectImageUrls,
   parseMarkdown,
+  safeImageHref,
   type MarkdownBlock,
   type MarkdownInline,
 } from './markdown.js';

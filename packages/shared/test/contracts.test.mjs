@@ -4,8 +4,10 @@ import {
   approvedBankCsv,
   approvedBankXlsx,
   candidateQuestionSchema,
+  collectImageUrls,
   parseMarkdown,
   questionDraftSchema,
+  safeImageHref,
   uploadedImageSchema,
 } from '../dist/index.js';
 import { strFromU8, unzipSync } from 'fflate';
@@ -286,6 +288,61 @@ test('Markdown emphasis obeys flanking rules so identifiers and stray asterisks 
   assert.equal(hasType(emBlocks[0].children, 'strong'), true);
   const really = emBlocks[0].children.find((node) => node.type === 'emphasis');
   assert.equal(textOf([really]), 'really');
+});
+
+test('inline images parse to image nodes with raw href preserved', () => {
+  const [paragraph] = parseMarkdown(
+    'see ![a diagram](https://i.ibb.co/x.png) here',
+  );
+  assert.deepEqual(paragraph.children, [
+    { type: 'text', value: 'see ' },
+    { type: 'image', href: 'https://i.ibb.co/x.png', alt: 'a diagram' },
+    { type: 'text', value: ' here' },
+  ]);
+
+  // The parser does not validate hosts: a bad URL is still an image node.
+  assert.deepEqual(
+    parseMarkdown('![bad](https://evil.test/x.png)')[0].children,
+    [{ type: 'image', href: 'https://evil.test/x.png', alt: 'bad' }],
+  );
+  assert.deepEqual(
+    parseMarkdown('![alt](https://i.ibb.co/x.png "t")')[0].children,
+    [{ type: 'image', href: 'https://i.ibb.co/x.png', alt: 'alt' }],
+  );
+  assert.deepEqual(parseMarkdown('![](https://i.ibb.co/x.png)')[0].children, [
+    { type: 'image', href: 'https://i.ibb.co/x.png', alt: '' },
+  ]);
+  assert.deepEqual(parseMarkdown('cost is 5! really')[0].children, [
+    { type: 'text', value: 'cost is 5! really' },
+  ]);
+});
+
+test('safeImageHref enforces the ImgBB host rule', () => {
+  assert.equal(
+    safeImageHref('https://i.ibb.co/a/b.png'),
+    'https://i.ibb.co/a/b.png',
+  );
+  for (const url of [
+    'http://i.ibb.co/x',
+    'https://ibb.co/x',
+    'https://i.ibb.co.evil.test/x',
+    'javascript:alert(1)',
+    'not a url',
+  ])
+    assert.equal(safeImageHref(url), null, url);
+});
+
+test('collectImageUrls extracts every image reference in order', () => {
+  assert.deepEqual(
+    collectImageUrls(
+      'First ![one](https://i.ibb.co/1.png) and [a link](https://example.com)\n\n- ![two](https://evil.test/2.png "title")',
+    ),
+    [
+      { alt: 'one', href: 'https://i.ibb.co/1.png' },
+      { alt: 'two', href: 'https://evil.test/2.png' },
+    ],
+  );
+  assert.deepEqual(collectImageUrls('no images! [here](https://x.test)'), []);
 });
 
 test('approved-bank CSV and XLSX preserve Markdown and image links without exporting private fields or spreadsheet formulas', () => {

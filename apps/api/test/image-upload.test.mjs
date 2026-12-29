@@ -10,6 +10,7 @@ import {
   fetchRemoteImage,
   isBlockedAddress,
   RemoteImageError,
+  remoteImageErrorResponse,
 } from '../dist/image-fetch.js';
 
 const PNG_MAGIC = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -70,6 +71,36 @@ test('isBlockedAddress flags loopback/private/link-local/metadata ranges', () =>
     '64:ff9b::808:808',
   ]) {
     assert.equal(isBlockedAddress(ip), false, `${ip} should be public`);
+  }
+});
+
+test('remoteImageErrorResponse maps each RemoteImageError code to its status', () => {
+  const cases = [
+    ['BAD_URL', 400, 'INVALID_URL'],
+    ['BLOCKED_HOST', 400, 'BLOCKED_HOST'],
+    ['TOO_LARGE', 413, 'IMAGE_TOO_LARGE'],
+    ['NOT_IMAGE', 415, 'UNSUPPORTED_IMAGE_TYPE'],
+  ];
+  for (const [code, status, responseCode] of cases) {
+    const result = remoteImageErrorResponse(new RemoteImageError(code, 'x'));
+    assert.equal(result.status, status, `${code} status`);
+    assert.equal(result.code, responseCode, `${code} code`);
+    assert.equal(typeof result.message, 'string');
+    assert.ok(result.message.length > 0);
+  }
+});
+
+test('remoteImageErrorResponse maps an ImgBB failure to 502 IMAGE_PROVIDER_FAILED', () => {
+  const result = remoteImageErrorResponse(new ImgBBRejectedError());
+  assert.equal(result.status, 502);
+  assert.equal(result.code, 'IMAGE_PROVIDER_FAILED');
+});
+
+test('remoteImageErrorResponse maps anything else to 502 IMAGE_FETCH_FAILED', () => {
+  for (const thrown of [new Error('boom'), 'a string', undefined, null, { code: 'BAD_URL' }]) {
+    const result = remoteImageErrorResponse(thrown);
+    assert.equal(result.status, 502, `status for ${String(thrown)}`);
+    assert.equal(result.code, 'IMAGE_FETCH_FAILED', `code for ${String(thrown)}`);
   }
 });
 

@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { Agent } from 'undici';
-import { hasImageSignature } from './image-upload.js';
+import { hasImageSignature, ImgBBRejectedError } from './image-upload.js';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 
@@ -16,6 +16,40 @@ export class RemoteImageError extends Error {
     this.name = 'RemoteImageError';
     this.code = code;
   }
+}
+
+// Pure mapping from a thrown value to the HTTP response the image-from-url
+// handler sends. Kept side-effect-free and exported so it can be unit-tested
+// without an Express request. Any value that is neither a RemoteImageError nor
+// an ImgBBRejectedError maps to a 502 IMAGE_FETCH_FAILED, so nothing a throw
+// can carry ever reaches a 500.
+export function remoteImageErrorResponse(err: unknown): {
+  status: number;
+  code: string;
+  message: string;
+} {
+  if (err instanceof RemoteImageError) {
+    const mapped = {
+      BAD_URL: [400, 'INVALID_URL', 'Provide a valid image URL.'],
+      BLOCKED_HOST: [400, 'BLOCKED_HOST', 'That image host is not allowed.'],
+      TOO_LARGE: [413, 'IMAGE_TOO_LARGE', 'Images must be 5 MB or smaller.'],
+      NOT_IMAGE: [415, 'UNSUPPORTED_IMAGE_TYPE', 'Use a PNG, JPEG, or WebP image.'],
+    } as const;
+    const [status, code, message] = mapped[err.code];
+    return { status, code, message };
+  }
+  if (err instanceof ImgBBRejectedError) {
+    return {
+      status: 502,
+      code: 'IMAGE_PROVIDER_FAILED',
+      message: 'ImgBB could not store the image. Retry the upload.',
+    };
+  }
+  return {
+    status: 502,
+    code: 'IMAGE_FETCH_FAILED',
+    message: 'The image could not be fetched. Check the URL and try again.',
+  };
 }
 
 function isBlockedIPv4(octets: readonly number[]): boolean {

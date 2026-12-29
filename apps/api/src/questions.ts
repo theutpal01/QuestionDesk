@@ -12,6 +12,7 @@ import {
 } from '@gdg/shared';
 import { z } from 'zod';
 import { inTransaction, query } from './db.js';
+import { leadRoleScopeMatch } from './review-visibility.js';
 import {
   allowedEmailDomains,
   rateLimit,
@@ -911,13 +912,7 @@ router.get('/reviews', async (request, response) => {
            SELECT 1 FROM review_actions done WHERE done.question_id = q.id AND done.revision_id = q.current_revision_id
              AND done.stage = 'LEAD' AND done.actor_id = $1
          )) OR
-         (q.status = 'PENDING_LEAD' AND EXISTS (
-           SELECT 1 FROM review_assignments x JOIN role_assignments ra
-             ON ra.user_id = x.reviewer_id AND ra.role = 'DOMAIN_LEAD' AND ra.scope = x.scope
-               AND ((x.scope = 'R0_GENERAL' AND ra.domain_id = q.domain_id) OR (x.scope = 'R1_SUBDOMAIN' AND ra.subdomain_id = x.subdomain_id))
-           WHERE x.question_id = q.id AND x.revision_id = q.current_revision_id AND x.reviewer_id = $1
-             AND x.stage = 'LEAD' AND x.completed_at IS NULL
-         ))
+         (q.status = 'PENDING_LEAD' AND r.created_by <> $1 AND ${leadRoleScopeMatch('$1')})
        ) ORDER BY q.updated_at ASC LIMIT 200`,
       [request.auth!.userId, admin],
     );

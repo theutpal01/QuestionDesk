@@ -1459,6 +1459,155 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       );
     assert.equal(burst.filter((item) => item.status === 201).length, 60);
     assert.equal(burst.filter((item) => item.status === 429).length, 10);
+
+    await test('lead-review visibility follows current role and scope', async () => {
+      const otherDomain = await pool.query(
+        "SELECT id FROM domains WHERE slug <> 'technical' AND id <> $1 LIMIT 1",
+        [technical.rows[0].id],
+      );
+      const otherSubdomain = await pool.query(
+        "SELECT id, domain_id FROM subdomains WHERE slug = 'frontend'",
+      );
+      const grant = (
+        userId,
+        role,
+        scope,
+        domainId = null,
+        subdomainId = null,
+      ) =>
+        pool.query(
+          'INSERT INTO role_assignments (user_id, role, scope, domain_id, subdomain_id) VALUES ($1, $2::user_role, $3::review_scope, $4, $5)',
+          [userId, role, scope, domainId, subdomainId],
+        );
+      const seed = async (name, ...grants) => {
+        const email = `vis-${name}-${suffix}@example.test`;
+        const userId = await seedUser(email, `Visibility ${name}`, 'MEMBER');
+        for (const [role, scope, domainId, subdomainId] of grants)
+          await grant(userId, role, scope, domainId, subdomainId);
+        return email;
+      };
+      const id = (email) => sessions.get(email).userId;
+      const r0Scope = ['R0_GENERAL', technical.rows[0].id];
+      const r1Scope = [
+        'R1_SUBDOMAIN',
+        python.rows[0].domain_id,
+        python.rows[0].id,
+      ];
+
+      const author = await seed(
+        'author',
+        ['MEMBER', ...r0Scope],
+        ['MEMBER', ...r1Scope],
+      );
+      const r0Lead = await seed('r0-lead', ['DOMAIN_LEAD', ...r0Scope]);
+      const otherR0Lead = await seed('other-r0-lead', [
+        'DOMAIN_LEAD',
+        'R0_GENERAL',
+        otherDomain.rows[0].id,
+      ]);
+      const r1Lead = await seed('r1-lead', ['DOMAIN_LEAD', ...r1Scope]);
+      const otherR1Lead = await seed('other-r1-lead', [
+        'DOMAIN_LEAD',
+        'R1_SUBDOMAIN',
+        otherSubdomain.rows[0].domain_id,
+        otherSubdomain.rows[0].id,
+      ]);
+      const leadX = await seed(
+        'lead-x',
+        ['DOMAIN_LEAD', ...r0Scope],
+        ['MEMBER', ...r0Scope],
+      );
+      const visAdmin = await seed('admin', ['ADMIN', 'NONE']);
+      const community = await seed('community', ['COMMUNITY_LEAD', 'NONE']);
+
+      const created = [];
+      const pendingLead = async (email, round) => {
+        const response = await post(email, '/questions', {
+          round,
+          domainSlug: 'technical',
+          ...(round === 'r1' ? { subdomainSlug: 'python' } : {}),
+          content: { ...content, durationSeconds: 120 },
+        });
+        const body = await json(response);
+        assert.equal(response.status, 201, JSON.stringify(body));
+        created.push(body.data.id);
+        // Set the status directly so that no review_assignments row exists.
+        await pool.query(
+          "UPDATE questions SET status = 'PENDING_LEAD' WHERE id = $1",
+          [body.data.id],
+        );
+        return body.data;
+      };
+
+      try {
+        const r0 = (await pendingLead(author, 'r0')).id;
+        const r1 = (await pendingLead(author, 'r1')).id;
+        const authoredByX = (await pendingLead(leadX, 'r0')).id;
+        const editedByX = await pendingLead(author, 'r0');
+        // Revisions are immutable, so lead X's edit is a new current revision.
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const edit = await client.query(
+            `INSERT INTO question_revisions (question_id, revision_number, title, prompt_markdown, difficulty,
+               duration_seconds, tags, candidate_payload, private_payload, editor_payload, edit_source, created_by)
+             SELECT question_id, revision_number + 1, title, prompt_markdown, difficulty,
+               duration_seconds, tags, candidate_payload, private_payload, editor_payload, 'ADMIN_CORRECTION', $2
+             FROM question_revisions WHERE id = $1 RETURNING id`,
+            [editedByX.revisionId, id(leadX)],
+          );
+          await client.query(
+            `INSERT INTO question_options (id, revision_id, ordinal, text_markdown, is_correct)
+             SELECT gen_random_uuid(), $2, ordinal, text_markdown, is_correct
+             FROM question_options WHERE revision_id = $1`,
+            [editedByX.revisionId, edit.rows[0].id],
+          );
+          await client.query(
+            'UPDATE questions SET current_revision_id = $2 WHERE id = $1',
+            [editedByX.id, edit.rows[0].id],
+          );
+          await client.query('COMMIT');
+        } finally {
+          client.release();
+        }
+        const rows = await pool.query(
+          'SELECT 1 FROM review_assignments WHERE question_id = ANY($1::uuid[])',
+          [created],
+        );
+        assert.equal(rows.rowCount, 0);
+
+        const expectations = [
+          [r0Lead, [r0, authoredByX, editedByX.id]],
+          [otherR0Lead, []],
+          [r1Lead, [r1]],
+          [otherR1Lead, []],
+          [leadX, [r0]],
+          [visAdmin, [r0, r1, authoredByX, editedByX.id]],
+          [community, [r0, r1, authoredByX, editedByX.id]],
+        ];
+        for (const [email, visible] of expectations) {
+          const queue = (
+            await json(await requestAs(email, '/questions/reviews'))
+          ).data.map((item) => item.id);
+          assert.deepEqual(
+            queue.filter((item) => created.includes(item)).sort(),
+            [...visible].sort(),
+            `queue of ${email}`,
+          );
+          assert.equal(
+            await queueCount(email),
+            queue.length,
+            `dashboard count of ${email}`,
+          );
+        }
+      } finally {
+        // Admins see every PENDING_LEAD question, so leave none behind.
+        await pool.query(
+          'UPDATE questions SET deleted_at = now() WHERE id = ANY($1::uuid[])',
+          [created],
+        );
+      }
+    });
   } finally {
     if (server.exitCode === null) {
       server.kill('SIGTERM');

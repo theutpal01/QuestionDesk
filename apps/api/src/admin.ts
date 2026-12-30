@@ -7,7 +7,7 @@ import {
   testSheetsConnection,
 } from './sheets-worker.js';
 import { loadRecruitmentMcqExport } from './recruitment-export-data.js';
-import { recruitmentMcqXlsx, type RecruitmentMcqExport } from '@gdg/shared';
+import { promptWithCode, recruitmentMcqXlsx, type RecruitmentMcqExport } from '@gdg/shared';
 import { randomUUID } from 'node:crypto';
 import { eligibleDomainLeadExists } from './review-visibility.js';
 import {
@@ -123,7 +123,7 @@ router.get('/recruitment/export.xlsx', async (_request, response) => {
         revisionId: row.revision_id,
         testKey,
         title: row.title,
-        prompt: row.prompt_markdown,
+        prompt: promptWithCode(row.prompt_markdown, candidate.codeBlock),
         durationSeconds: row.duration_seconds,
         difficulty: row.difficulty,
         answerMode: typeof privatePayload.answerMode === 'string' ? privatePayload.answerMode : 'single',

@@ -6,6 +6,7 @@ import {
   candidateQuestionSchema,
   collectImageUrls,
   parseMarkdown,
+  promptWithCode,
   questionContentSchema,
   questionDraftSchema,
   safeImageHref,
@@ -269,14 +270,16 @@ test('Markdown emphasis obeys flanking rules so identifiers and stray asterisks 
   const hasType = (nodes, type) =>
     nodes.some(
       (node) =>
-        node.type === type ||
-        (node.children && hasType(node.children, type)),
+        node.type === type || (node.children && hasType(node.children, type)),
     );
 
   // Underscores inside a word are literal, not emphasis.
   const idBlocks = parseMarkdown('Set MAX_RETRY_COUNT and user_id here');
   assert.equal(hasType(idBlocks[0].children, 'emphasis'), false);
-  assert.equal(textOf(idBlocks[0].children), 'Set MAX_RETRY_COUNT and user_id here');
+  assert.equal(
+    textOf(idBlocks[0].children),
+    'Set MAX_RETRY_COUNT and user_id here',
+  );
 
   // A pair of stray asterisks around spaces does not become emphasis.
   const mathBlocks = parseMarkdown('Use 2 * 3 and 4 * 5 here');
@@ -284,7 +287,9 @@ test('Markdown emphasis obeys flanking rules so identifiers and stray asterisks 
   assert.equal(textOf(mathBlocks[0].children), 'Use 2 * 3 and 4 * 5 here');
 
   // Genuine emphasis still works.
-  const emBlocks = parseMarkdown('This is _really_ and *very* and __bold__ text');
+  const emBlocks = parseMarkdown(
+    'This is _really_ and *very* and __bold__ text',
+  );
   assert.equal(hasType(emBlocks[0].children, 'emphasis'), true);
   assert.equal(hasType(emBlocks[0].children, 'strong'), true);
   const really = emBlocks[0].children.find((node) => node.type === 'emphasis');
@@ -462,9 +467,7 @@ test('ImgBB inline image URLs pass validation', () => {
 
 test('a non-ImgBB image in an option text is rejected', () => {
   const options = choices.map((choice, index) =>
-    index === 2
-      ? { ...choice, text: '![y](https://evil.test/y.png)' }
-      : choice,
+    index === 2 ? { ...choice, text: '![y](https://evil.test/y.png)' } : choice,
   );
   const result = questionContentSchema.safeParse(
     mcqWithPrompt(base.prompt, options),
@@ -519,5 +522,31 @@ test('image syntax quoted as code does not block saving', () => {
   assert.equal(
     questionContentSchema.safeParse(mcqWithPrompt(prompt)).success,
     true,
+  );
+});
+
+test('the code example is joined to the prompt as one intact code block', () => {
+  const lastBlock = (markdown) => parseMarkdown(markdown).at(-1);
+  assert.equal(
+    promptWithCode('What prints?', {
+      language: 'Python',
+      code: '  x = 1\r\nprint(x)\n\n',
+    }),
+    'What prints?\n\n```python\n  x = 1\nprint(x)\n```',
+  );
+  for (const nothing of [undefined, null, { language: 'SQL', code: '  \n' }])
+    assert.equal(promptWithCode('Prompt\n', nothing), 'Prompt\n');
+  assert.match(promptWithCode('P', { language: 'C++', code: 'x' }), /```cpp\n/);
+  // Code containing a fence needs a longer one around it.
+  assert.equal(
+    promptWithCode('P', { language: 'JavaScript', code: '```\nx\n```' }),
+    'P\n\n````javascript\n```\nx\n```\n````',
+  );
+  // A code block the author left open must not swallow the example.
+  assert.deepEqual(
+    lastBlock(
+      promptWithCode('P\n```\nopen', { language: 'SQL', code: 'SELECT 1' }),
+    ),
+    { type: 'code', language: 'sql', value: 'SELECT 1' },
   );
 });

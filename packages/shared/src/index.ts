@@ -18,6 +18,8 @@ export {
   type RecruitmentMcqExport,
 } from './recruitment-export.js';
 
+export { promptWithCode } from './prompt-code.js';
+
 export const recruitmentImportBatchSchema = z.object({
   schema_version: z.literal(1),
   source: z.literal('questiondesk'),
@@ -49,11 +51,14 @@ const recruitmentImportItemBaseSchema = z.object({
     target_id: z.string().min(1),
   }).nullable(),
   title: z.string().min(1).max(240),
-  prompt_markdown: z.string().min(1).max(20_000),
+  // Prompt (20,000) plus the code example (20,000) and its fence.
+  prompt_markdown: z.string().min(1).max(41_000),
   duration_seconds: z.number().int().positive(),
   difficulty: z.enum(['EASY', 'MEDIUM', 'HARD']),
   max_marks: z.number().int().min(1).max(10_000),
   question_image: recruitmentMediaSchema.nullable(),
+  tags: z.array(z.string()),
+  source_reference: z.string().nullable(),
 });
 
 const recruitmentImportOptionSchema = z.object({

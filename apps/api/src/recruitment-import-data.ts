@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import {
+  promptWithCode,
   recruitmentImportBatchSchema,
   recruitmentImportItemSchema,
   type RecruitmentImportItemV1,
@@ -25,6 +26,8 @@ type SourceQuestion = {
   subdomain_name: string | null;
   title: string;
   prompt_markdown: string;
+  code_block: unknown;
+  tags: string[];
   duration_seconds: number;
   difficulty: 'EASY' | 'MEDIUM' | 'HARD';
   difficulty_marks: Record<'EASY' | 'MEDIUM' | 'HARD', number> | null;
@@ -61,7 +64,8 @@ export async function loadRecruitmentImportSelection(
     `SELECT q.id, r.id AS revision_id, rd.code::text AS round, q.type::text AS type,
        d.id AS domain_id, d.slug AS domain_slug, d.name AS domain_name,
        sd.id AS subdomain_id, sd.slug AS subdomain_slug, sd.name AS subdomain_name,
-       r.title, r.prompt_markdown, r.duration_seconds, r.difficulty::text AS difficulty,
+       r.title, r.prompt_markdown, r.candidate_payload->'codeBlock' AS code_block, r.tags,
+       r.duration_seconds, r.difficulty::text AS difficulty,
        rd.difficulty_marks, r.private_payload,
        qi.public_url AS question_image_url, qi.alt_text AS question_image_alt,
        qi.media_type AS question_image_type
@@ -97,7 +101,8 @@ export async function loadRecruitmentImportSelection(
   const options = revisionIds.length
     ? await pool.query<OptionRow>(
         `SELECT o.revision_id, o.id, o.ordinal, o.text_markdown, o.is_correct,
-           image.public_url AS image_url, image.alt_text AS image_alt, image.media_type
+           image.public_url AS image_url, image.alt_text AS image_alt,
+           image.media_type AS image_type
          FROM question_options o
          LEFT JOIN attachments image ON image.revision_id = o.revision_id
            AND image.option_id = o.id AND image.location = 'OPTION'
@@ -144,6 +149,7 @@ export async function loadRecruitmentImportSelection(
       excluded.push({ question_id: row.id, revision_id: row.revision_id, reason: 'DIFFICULTY_MARKS_NOT_CONFIGURED' });
       continue;
     }
+    const privatePayload = row.private_payload ?? {};
     const base = {
       source_question_id: row.id,
       source_revision_id: row.revision_id,
@@ -163,13 +169,16 @@ export async function loadRecruitmentImportSelection(
           }
         : null,
       title: row.title,
-      prompt_markdown: row.prompt_markdown,
+      prompt_markdown: promptWithCode(row.prompt_markdown, row.code_block),
       duration_seconds: row.duration_seconds,
       difficulty: row.difficulty,
       max_marks: maxMarks,
       question_image: media(row.question_image_url, row.question_image_alt, row.question_image_type),
+      tags: row.tags,
+      source_reference: typeof privatePayload.source === 'string' && privatePayload.source.trim()
+        ? privatePayload.source
+        : null,
     };
-    const privatePayload = row.private_payload ?? {};
     const content: RecruitmentImportItemV1 = row.type === 'MCQ'
       ? {
           ...base,

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import pg from 'pg';
 import { setTimeout as delay } from 'node:timers/promises';
+import { loadRecruitmentImportSelection } from '../dist/recruitment-import-data.js';
 
 test('authenticated draft revision, scoped review, publication, and replacement preserve the prior bank revision', async () => {
   const databaseUrl = process.env.DATABASE_URL;
@@ -2134,6 +2135,133 @@ test('authenticated draft revision, scoped review, publication, and replacement 
         assert.equal(await uncoveredCount(), before);
       } finally {
         await scope.cleanUp();
+      }
+    });
+
+    await test('the Recruitment sync sends every field an author can set', async () => {
+      const slug = `sync-${randomUUID()}`;
+      const domain = await pool.query(
+        "INSERT INTO domains (slug, name, category) VALUES ($1, 'Sync Check', 'TECHNICAL') RETURNING id",
+        [slug],
+      );
+      const domainId = domain.rows[0].id;
+      const target = `target-${domainId}`;
+      await pool.query(
+        "INSERT INTO recruitment_catalog_cache (object_type, target_id, slug, name) VALUES ('DOMAIN', $1, $2, 'Sync Check')",
+        [target, slug],
+      );
+      await pool.query(
+        "INSERT INTO recruitment_catalog_mappings (object_type, questiondesk_id, recruitment_id, target_label, created_by) VALUES ('DOMAIN', $1, $2, 'Sync Check', $3)",
+        [domainId, target, adminUserId],
+      );
+      const round = await pool.query(
+        "SELECT difficulty_marks FROM rounds WHERE code = 'R0'",
+      );
+      const picture = (name, mediaType) => ({
+        url: `https://i.ibb.co/sync/${name}`,
+        altText: `Picture ${name}`,
+        mediaType,
+        byteSize: 1024,
+      });
+      const sent = ({ url, altText, mediaType }) => ({
+        url,
+        alt_text: altText,
+        media_type: mediaType,
+      });
+      const questionImage = picture('question.png', 'image/png');
+      const optionImage = picture('option.webp', 'image/webp');
+      const optionIds = Array.from({ length: 4 }, () => randomUUID());
+      try {
+        await pool.query(
+          `UPDATE rounds SET difficulty_marks = '{"EASY": 1, "MEDIUM": 3, "HARD": 5}' WHERE code = 'R0'`,
+        );
+        const created = await post(adminEmail, '/questions', {
+          round: 'r0',
+          domainSlug: slug,
+          content: {
+            type: 'mcq',
+            title: 'Everything set',
+            prompt: 'What does this print?',
+            difficulty: 'MEDIUM',
+            durationSeconds: 75,
+            tags: ['python', 'lists'],
+            source: 'Club notes',
+            image: questionImage,
+            codeBlock: { language: 'Python', code: 'print(1)\n' },
+            answerMode: 'multiple',
+            options: [
+              { id: optionIds[0], text: '`1`' },
+              { id: optionIds[1], text: 'See picture', image: optionImage },
+              { id: optionIds[2], text: '', image: optionImage },
+              { id: optionIds[3], text: '4' },
+            ],
+            correctOptionIds: [optionIds[0], optionIds[2]],
+            explanation: 'Because.',
+          },
+        });
+        const body = await json(created);
+        assert.equal(created.status, 201, JSON.stringify(body));
+        const { id } = body.data;
+        await pool.query(
+          "UPDATE questions SET status = 'APPROVED', published_revision_id = current_revision_id WHERE id = $1",
+          [id],
+        );
+        const selection = await loadRecruitmentImportSelection(pool, {
+          rounds: ['R0'],
+          questionIds: [id],
+          limit: 100,
+        });
+        assert.deepEqual(selection.excluded, []);
+        const [item] = selection.items;
+        const { options, ...answer } = item.content;
+        assert.deepEqual(
+          { ...item, content: answer },
+          {
+            source_question_id: id,
+            source_revision_id: body.data.revisionId,
+            round: 'R0',
+            domain: {
+              source_id: domainId,
+              slug,
+              name: 'Sync Check',
+              target_id: target,
+            },
+            subdomain: null,
+            type: 'MCQ',
+            title: 'Everything set',
+            prompt_markdown:
+              'What does this print?\n\n```python\nprint(1)\n```',
+            duration_seconds: 75,
+            difficulty: 'MEDIUM',
+            max_marks: 3,
+            question_image: sent(questionImage),
+            tags: ['python', 'lists'],
+            source_reference: 'Club notes',
+            content: { answer_mode: 'multiple', explanation: 'Because.' },
+          },
+        );
+        assert.deepEqual(
+          options.map(({ source_option_id: _, ...option }) => option),
+          [
+            ['`1`', null, true],
+            ['See picture', sent(optionImage), false],
+            ['', sent(optionImage), true],
+            ['4', null, false],
+          ].map(([text_markdown, image, is_correct], index) => ({
+            ordinal: index + 1,
+            text_markdown,
+            image,
+            is_correct,
+          })),
+        );
+      } finally {
+        await pool.query(
+          "UPDATE rounds SET difficulty_marks = $1 WHERE code = 'R0'",
+          [round.rows[0].difficulty_marks],
+        );
+        await pool.query('UPDATE domains SET enabled = false WHERE id = $1', [
+          domainId,
+        ]);
       }
     });
   } finally {

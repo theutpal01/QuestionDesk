@@ -210,7 +210,7 @@ router.get('/policies/me', async (request, response) => {
          )
          SELECT count(*) FILTER (WHERE EXISTS (
            SELECT 1 FROM audit_events e WHERE e.entity_type = 'QUESTION' AND e.entity_id = q.id
-             AND e.action IN ('QUESTION_SUBMITTED', 'ADMIN_LATE_SUBMISSION_EXCEPTION') AND e.summary->>'revisionId' = q.current_revision_id::text
+             AND e.action IN ('QUESTION_SUBMITTED', 'ADMIN_LATE_SUBMISSION_EXCEPTION', 'APPROVED_QUESTION_EDITED') AND e.summary->>'revisionId' = q.current_revision_id::text
          ))::int AS submitted_count
          FROM applicable_questions q`,
           [
@@ -420,7 +420,7 @@ const bankFiltersSchema = z
 
 const approvedBankAccess = `q.deleted_at IS NULL AND q.published_revision_id = r.id
   AND (q.author_id <> $1 OR $2::boolean)
-  AND EXISTS (SELECT 1 FROM review_actions la WHERE la.question_id = q.id AND la.revision_id = r.id AND la.stage = 'LEAD' AND la.decision = 'APPROVE')
+  AND (r.edit_source = 'ADMIN_CORRECTION' OR EXISTS (SELECT 1 FROM review_actions la WHERE la.question_id = q.id AND la.revision_id = r.id AND la.stage = 'LEAD' AND la.decision = 'APPROVE'))
   AND EXISTS (SELECT 1 FROM review_actions aa WHERE aa.question_id = q.id AND aa.revision_id = r.id AND aa.stage = 'ADMIN' AND aa.decision = 'APPROVE')
   AND (
     q.author_id = $1 OR $2::boolean OR EXISTS (
@@ -989,10 +989,22 @@ router.get('/:id', async (request, response) => {
 
 router.patch('/:id', async (request, response) => {
   const parsed = questionDraftSchema
-    .extend({ expectedVersion: z.number().int().positive() })
+    .extend({
+      expectedVersion: z.number().int().positive(),
+      // Saves an administrator's edit of an approved question as the new
+      // approved version, without another review.
+      publish: z.literal(true).optional(),
+    })
     .safeParse(request.body);
   if (!parsed.success) return validationError(response, parsed.error);
-  const { expectedVersion, ...draft } = parsed.data;
+  const { expectedVersion, publish, ...draft } = parsed.data;
+  if (publish && !isAdmin(request.auth!))
+    return sendError(
+      response,
+      403,
+      'ADMIN_REQUIRED',
+      'Only administrators and community leads can edit approved questions.',
+    );
   try {
     const saved = await inTransaction(async (client) => {
       const current = await client.query<{
@@ -1032,6 +1044,12 @@ router.patch('/:id', async (request, response) => {
       ) {
         throw new ApiFailure(404, 'QUESTION_NOT_FOUND', 'Question not found.');
       }
+      if (publish && !(adminCorrection && question.published_revision_id))
+        throw new ApiFailure(
+          409,
+          'QUESTION_NOT_APPROVED',
+          'Only an approved question can be saved without review.',
+        );
       if (
         !adminCorrection &&
         !canAccessQuestionScope(
@@ -1072,11 +1090,12 @@ router.patch('/:id', async (request, response) => {
         (draft.round === 'r1' && question.subdomain !== draft.subdomainSlug);
       if (
         scopeChanged &&
-        ![
-          'DRAFT',
-          'CHANGES_REQUESTED_LEAD',
-          'CHANGES_REQUESTED_ADMIN',
-        ].includes(question.status)
+        (publish ||
+          ![
+            'DRAFT',
+            'CHANGES_REQUESTED_LEAD',
+            'CHANGES_REQUESTED_ADMIN',
+          ].includes(question.status))
       ) {
         throw new ApiFailure(
           409,
@@ -1167,6 +1186,50 @@ router.patch('/:id', async (request, response) => {
          WHERE question_id = $1 AND completed_at IS NULL`,
         [request.params.id],
       );
+      if (publish) {
+        await client.query(
+          `UPDATE questions SET current_revision_id = $1, published_revision_id = $1,
+             version = version + 1, status = 'APPROVED', updated_at = now()
+           WHERE id = $2`,
+          [revisionId, request.params.id],
+        );
+        // The bank dates and lists a version by its administrator approval.
+        // No lead approval is recorded, because no lead saw this version.
+        await client.query(
+          `INSERT INTO review_actions (question_id, revision_id, stage, actor_id, decision, feedback)
+           VALUES ($1, $2, 'ADMIN', $3, 'APPROVE', $4)`,
+          [
+            request.params.id,
+            revisionId,
+            request.auth!.userId,
+            'Edited after approval and published without another review.',
+          ],
+        );
+        await queueApprovedExport(
+          client,
+          request.params.id!,
+          revisionId,
+          question.round,
+        );
+        await recordAudit(
+          client,
+          request.auth!.userId,
+          'APPROVED_QUESTION_EDITED',
+          'QUESTION',
+          request.params.id!,
+          {
+            revisionId,
+            previousRevisionId: question.published_revision_id,
+            version: question.version + 1,
+          },
+        );
+        return {
+          id: request.params.id,
+          revisionId,
+          version: question.version + 1,
+          status: 'APPROVED',
+        };
+      }
       await client.query(
         `UPDATE questions SET current_revision_id = $1, version = version + 1, status = 'DRAFT',
            round_id = COALESCE($3, round_id), type = COALESCE($4::question_type, type),
@@ -1601,18 +1664,11 @@ async function handleReview(
           `UPDATE questions SET status = 'APPROVED', published_revision_id = $1, updated_at = now() WHERE id = $2`,
           [expectedRevisionId, question.id],
         );
-        await client.query(
-          `INSERT INTO outbox_events (event_type, deduplication_key, aggregate_id, payload)
-           VALUES ('QUESTION_APPROVED', $1, $2, $3::jsonb) ON CONFLICT (deduplication_key) DO NOTHING`,
-          [
-            `sheet-sync:${question.id}:${expectedRevisionId}`,
-            question.id,
-            JSON.stringify({
-              questionId: question.id,
-              revisionId: expectedRevisionId,
-              round: question.round,
-            }),
-          ],
+        await queueApprovedExport(
+          client,
+          question.id,
+          expectedRevisionId,
+          question.round,
         );
       } else {
         await client.query(
@@ -1642,6 +1698,23 @@ async function handleReview(
       'The review decision could not be recorded.',
     );
   }
+}
+
+async function queueApprovedExport(
+  client: import('pg').PoolClient,
+  questionId: string,
+  revisionId: string,
+  round: string,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO outbox_events (event_type, deduplication_key, aggregate_id, payload)
+     VALUES ('QUESTION_APPROVED', $1, $2, $3::jsonb) ON CONFLICT (deduplication_key) DO NOTHING`,
+    [
+      `sheet-sync:${questionId}:${revisionId}`,
+      questionId,
+      JSON.stringify({ questionId, revisionId, round }),
+    ],
+  );
 }
 
 async function resolveQuestionScope(
@@ -2157,7 +2230,8 @@ async function getReadableQuestion(
      LEFT JOIN subdomains sd ON sd.id = q.subdomain_id
      JOIN question_revisions r ON r.id = q.current_revision_id
      WHERE q.id = $1 AND q.deleted_at IS NULL
-       AND (q.status NOT IN ('DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN') OR q.author_id = $2)
+       AND (q.status NOT IN ('DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN') OR q.author_id = $2
+         OR ($3::boolean AND r.edit_source = 'ADMIN_CORRECTION'))
        AND (
        q.author_id = $2 OR $3::boolean OR
        (q.status = 'PENDING_LEAD' AND r.created_by <> $2 AND ${leadRoleScopeMatch('$2')})

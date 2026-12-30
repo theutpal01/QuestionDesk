@@ -84,6 +84,12 @@ function firstAllowedQuestionType(
   return undefined;
 }
 
+function isAdministrator(session: Pick<PortalSession, 'roles'>) {
+  return session.roles.some(({ role }) =>
+    ['ADMIN', 'COMMUNITY_LEAD'].includes(role),
+  );
+}
+
 function actionErrorMessage(error: unknown, fallback: string) {
   if (questionFieldIssues(error).length)
     return 'Fix the listed details and try again.';
@@ -169,7 +175,10 @@ function altFromImageUrl(url: URL): string {
   } catch {
     /* keep the raw name */
   }
-  const base = decoded.replace(/\.[^.]*$/, '').replace(/\]/g, '').trim();
+  const base = decoded
+    .replace(/\.[^.]*$/, '')
+    .replace(/\]/g, '')
+    .trim();
   return base.slice(0, 250) || 'Question image';
 }
 
@@ -321,6 +330,7 @@ export function AuthoringPage() {
   const [questionId, setQuestionId] = useState<string>();
   const [questionStatus, setQuestionStatus] = useState<string>();
   const [adminCorrectionDraft, setAdminCorrectionDraft] = useState(false);
+  const [published, setPublished] = useState(false);
   const [questionHistory, setQuestionHistory] =
     useState<QuestionHistory | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -578,6 +588,7 @@ export function AuthoringPage() {
               version: number;
               status: string;
               currentEditSource: string;
+              publishedRevisionId: string | null;
               domainSlug: string;
               candidate: CandidateQuestion;
               editor: QuestionContent;
@@ -598,6 +609,7 @@ export function AuthoringPage() {
           setAdminCorrectionDraft(
             detail.data.currentEditSource === 'ADMIN_CORRECTION',
           );
+          setPublished(Boolean(detail.data.publishedRevisionId));
           setQuestionVersion(detail.data.version);
           void refreshQuestionHistory(detail.data.id);
           setRound(detail.data.round.toLowerCase() as 'r0' | 'r1');
@@ -648,7 +660,8 @@ export function AuthoringPage() {
           // Submitting does not change the version, so check the status too.
           const stillEditable =
             detail.data.status === 'DRAFT' ||
-            detail.data.status.startsWith('CHANGES_REQUESTED_');
+            detail.data.status.startsWith('CHANGES_REQUESTED_') ||
+            (detail.data.status === 'APPROVED' && isAdministrator(session));
           if (unsent && stillEditable && unsent.version === detail.data.version)
             applyUnsent(unsent);
           else if (unsent) setOlderEdits(unsent);
@@ -1005,11 +1018,17 @@ export function AuthoringPage() {
   const domainSubdomains = eligibleSubdomains.filter(
     (item) => item.domain_slug === domainSlug,
   );
-  const scopeEditable =
-    !questionId ||
-    ['DRAFT', 'CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN'].includes(
-      questionStatus ?? '',
-    );
+  const editableStatus =
+    questionStatus === 'DRAFT' ||
+    Boolean(questionStatus?.startsWith('CHANGES_REQUESTED_'));
+  // Administrators save approved questions directly, and only when they choose
+  // to: autosave would publish half-finished edits.
+  const editingApproved =
+    published &&
+    auth.status === 'signed_in' &&
+    isAdministrator(auth) &&
+    (questionStatus === 'APPROVED' || (editableStatus && adminCorrectionDraft));
+  const scopeEditable = !questionId || (editableStatus && !editingApproved);
   const noEnabledRounds =
     questionSettingsLoaded && !Object.values(enabledRounds).some(Boolean);
   const roundUnavailableForNewQuestion =
@@ -1040,16 +1059,7 @@ export function AuthoringPage() {
     (upload) => upload.status === 'uploading',
   );
   const questionReadOnly = Boolean(
-    questionId &&
-    questionStatus !== 'DRAFT' &&
-    !questionStatus?.startsWith('CHANGES_REQUESTED_') &&
-    !(
-      auth.status === 'signed_in' &&
-      auth.roles.some((role) =>
-        ['ADMIN', 'COMMUNITY_LEAD'].includes(role.role),
-      ) &&
-      questionStatus === 'APPROVED'
-    ),
+    questionId && !editableStatus && !editingApproved,
   );
 
   useEffect(() => {
@@ -1205,7 +1215,11 @@ export function AuthoringPage() {
       .then(async () => {
         const existingId = questionIdRef.current;
         const existingVersion = questionVersionRef.current;
-        if (existingId && snapshot === lastSavedSnapshotRef.current) {
+        if (
+          existingId &&
+          !editingApproved &&
+          snapshot === lastSavedSnapshotRef.current
+        ) {
           dropUnsent(window.localStorage, auth.user.id, existingId);
           return { id: existingId, version: existingVersion };
         }
@@ -1213,7 +1227,11 @@ export function AuthoringPage() {
           typeof buildDraftBody
         >;
         const body = existingId
-          ? { ...draftBody, expectedVersion: existingVersion }
+          ? {
+              ...draftBody,
+              expectedVersion: existingVersion,
+              ...(editingApproved ? { publish: true } : {}),
+            }
           : draftBody;
         const response = await fetch(
           existingId ? `/api/v1/questions/${existingId}` : '/api/v1/questions',
@@ -1228,7 +1246,7 @@ export function AuthoringPage() {
           },
         );
         const result = (await response.json()) as {
-          data?: { id: string; version?: number };
+          data?: { id: string; version?: number; status?: string };
           error?: {
             message?: string;
             fields?: Array<{ path: string; message: string }>;
@@ -1248,16 +1266,7 @@ export function AuthoringPage() {
         lastSavedSnapshotRef.current = snapshot;
         setQuestionId(result.data.id);
         setQuestionVersion(version);
-        if (
-          auth.status === 'signed_in' &&
-          auth.roles.some((role) =>
-            ['ADMIN', 'COMMUNITY_LEAD'].includes(role.role),
-          ) &&
-          (questionStatus === 'APPROVED' || adminCorrectionDraft)
-        ) {
-          setAdminCorrectionDraft(true);
-        }
-        setQuestionStatus('DRAFT');
+        setQuestionStatus(result.data.status ?? 'DRAFT');
         void refreshQuestionHistory(result.data.id);
         const userId = auth.user.id;
         if (latestDraftSnapshotRef.current === snapshot) {
@@ -1307,7 +1316,8 @@ export function AuthoringPage() {
       setIsDirty(false);
       return;
     }
-    if (draftSnapshot === attemptedSnapshotRef.current) return;
+    if (editingApproved || draftSnapshot === attemptedSnapshotRef.current)
+      return;
     autosaveTimerRef.current = window.setTimeout(() => {
       attemptedSnapshotRef.current = draftSnapshot;
       setSaveState('saving');
@@ -1337,6 +1347,7 @@ export function AuthoringPage() {
     saveState,
     uploadStates,
     questionReadOnly,
+    editingApproved,
   ]);
 
   const userId = auth.status === 'signed_in' ? auth.user.id : undefined;
@@ -1497,7 +1508,9 @@ export function AuthoringPage() {
       if (latestDraftSnapshotRef.current === snapshot) {
         setIsDirty(false);
         setSaveState('saved');
-        notifySuccess('Draft saved.');
+        notifySuccess(
+          editingApproved ? 'Approved question updated.' : 'Draft saved.',
+        );
       } else {
         setSaveState('idle');
       }
@@ -1591,6 +1604,23 @@ export function AuthoringPage() {
     }
   }
 
+  async function confirmSaveApproved() {
+    if (!editingApproved) return;
+    if (draft.issues.length) {
+      showIssues(draft.issues);
+      return;
+    }
+    if (
+      await confirmAction({
+        title: 'Update this approved question?',
+        message: `“${title.trim()}” stays approved and changes right away, without another review. If it was already sent to Recruitment, send it again.`,
+        confirmLabel: 'Save changes',
+        cancelLabel: 'Keep editing',
+      })
+    )
+      void saveDraft();
+  }
+
   if (auth.status === 'loading' || (auth.status === 'signed_in' && !draftReady))
     return <PortalLoading loading message="" />;
   if (auth.status === 'signed_out')
@@ -1611,15 +1641,19 @@ export function AuthoringPage() {
           ? 'Not saved'
           : saveState === 'saved' && !isDirty
             ? 'All changes saved'
-            : isDirty
-              ? draft.issues.length
-                ? keptOnDevice
-                  ? 'Kept on this device'
-                  : 'Not saved yet'
-                : 'Saving soon…'
-              : questionId
-                ? 'All changes saved'
-                : 'New draft';
+            : editingApproved
+              ? isDirty || questionStatus !== 'APPROVED'
+                ? 'Changes not saved yet'
+                : 'All changes saved'
+              : isDirty
+                ? draft.issues.length
+                  ? keptOnDevice
+                    ? 'Kept on this device'
+                    : 'Not saved yet'
+                  : 'Saving soon…'
+                : questionId
+                  ? 'All changes saved'
+                  : 'New draft';
   const actionsDisabled =
     roundUnavailableForNewQuestion || busy || hasUploadingImage;
   const showCode = codeOpen || Boolean(codeBlock);
@@ -1725,7 +1759,16 @@ export function AuthoringPage() {
             <p>{requestedChanges.feedback}</p>
           </section>
         )}
-        {adminCorrectionDraft && !questionReadOnly && (
+        {editingApproved && (
+          <Alert variant="info" className="mb-4" role="status">
+            <AlertDescription>
+              {questionStatus === 'APPROVED'
+                ? 'You’re editing an approved question. It changes only when you save, and doesn’t need another review.'
+                : 'This edit of an approved question was never finished. The approved version stays as it was until you save.'}
+            </AlertDescription>
+          </Alert>
+        )}
+        {adminCorrectionDraft && editableStatus && !editingApproved && (
           <Alert variant="info" className="mb-4" role="status">
             <AlertDescription>
               This correction goes through review. The approved version stays
@@ -2591,6 +2634,17 @@ export function AuthoringPage() {
               >
                 Write another like this
               </ButtonLink>
+            ) : editingApproved ? (
+              <Button
+                variant="primary"
+                busy={saveState === 'saving'}
+                disabled={
+                  actionsDisabled || (!isDirty && questionStatus === 'APPROVED')
+                }
+                onClick={() => void confirmSaveApproved()}
+              >
+                Save changes
+              </Button>
             ) : (
               <>
                 <Button
@@ -2614,9 +2668,11 @@ export function AuthoringPage() {
           {!questionReadOnly && issuesOpen && draftIssues.length > 0 && (
             <div className="draft-issues" id="draft-issues">
               <p>
-                {keptOnDevice
-                  ? 'Your work is kept on this device. It saves to your account once these are filled in.'
-                  : 'This browser can’t keep unfinished work. It saves to your account once these are filled in.'}
+                {editingApproved
+                  ? 'Fill these in to save your changes.'
+                  : keptOnDevice
+                    ? 'Your work is kept on this device. It saves to your account once these are filled in.'
+                    : 'This browser can’t keep unfinished work. It saves to your account once these are filled in.'}
               </p>
               <ul>
                 {draftIssues.map((issue) => (

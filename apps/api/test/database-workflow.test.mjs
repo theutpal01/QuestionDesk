@@ -1080,6 +1080,91 @@ test('authenticated draft revision, scoped review, publication, and replacement 
       'Final approval should enqueue one Sheets outbox event.',
     );
 
+    // An administrator can finish an open correction, or edit an approved
+    // question, without another review.
+    const publishEdit = (email, content, expectedVersion, extra = {}) =>
+      requestAs(email, `/questions/${questionId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          round: 'r0',
+          domainSlug: 'technical',
+          content,
+          expectedVersion,
+          publish: true,
+          ...extra,
+        }),
+      });
+    for (const email of [memberEmail, leadEmail]) {
+      const denied = await publishEdit(email, replacement, 3);
+      assert.equal(denied.status, 403);
+      assert.equal((await json(denied)).error.code, 'ADMIN_REQUIRED');
+    }
+    const reopened = await requestAs(adminEmail, `/questions/${questionId}`);
+    assert.equal(
+      reopened.status,
+      200,
+      'Administrators can reopen an unfinished correction.',
+    );
+    const submittedBefore = (
+      await json(await requestAs(memberEmail, '/dashboard/me'))
+    ).data.metrics.submitted;
+    let editedVersion = 3;
+    for (const title of ['Finished correction', 'Edited while approved']) {
+      const edited = await publishEdit(
+        adminEmail,
+        { ...savedContent, title, durationSeconds: 30 },
+        editedVersion,
+      );
+      const editedBody = await json(edited);
+      assert.equal(edited.status, 200, JSON.stringify(editedBody));
+      editedVersion += 1;
+      assert.equal(editedBody.data.status, 'APPROVED');
+      assert.equal(editedBody.data.version, editedVersion);
+      const row = await pool.query(
+        `SELECT q.status, q.current_revision_id, q.published_revision_id, r.duration_seconds,
+           (SELECT count(*)::int FROM outbox_events o WHERE o.payload->>'revisionId' = r.id::text) AS exports,
+           (SELECT string_agg(stage::text || ':' || decision::text, ',') FROM review_actions a WHERE a.revision_id = r.id) AS approvals
+         FROM questions q JOIN question_revisions r ON r.id = q.published_revision_id WHERE q.id = $1`,
+        [questionId],
+      );
+      assert.deepEqual(row.rows[0], {
+        status: 'APPROVED',
+        current_revision_id: editedBody.data.revisionId,
+        published_revision_id: editedBody.data.revisionId,
+        duration_seconds: 30,
+        exports: 1,
+        approvals: 'ADMIN:APPROVE',
+      });
+      const listed = (
+        await json(
+          await requestAs(
+            adminEmail,
+            '/questions/bank?round=R0&tag=workflow-test',
+          ),
+        )
+      ).data.filter((item) => item.id === questionId);
+      assert.equal(listed.length, 1);
+      assert.equal(listed[0].candidate.title, title);
+    }
+    const submittedAfter = (
+      await json(await requestAs(memberEmail, '/dashboard/me'))
+    ).data.metrics.submitted;
+    assert.ok(
+      submittedAfter >= submittedBefore && submittedAfter >= 1,
+      'An administrator edit must not lower what the author has submitted.',
+    );
+    const staleEdit = await publishEdit(adminEmail, savedContent, 3);
+    assert.equal(staleEdit.status, 409);
+    assert.equal((await json(staleEdit)).error.code, 'STALE_QUESTION_VERSION');
+    const movedEdit = await publishEdit(
+      adminEmail,
+      savedContent,
+      editedVersion,
+      { round: 'r1', domainSlug: 'technical', subdomainSlug: 'python' },
+    );
+    assert.equal(movedEdit.status, 409);
+    assert.equal((await json(movedEdit)).error.code, 'QUESTION_SCOPE_LOCKED');
+
     const sheetIntegration = await pool.query(
       `INSERT INTO sheet_integrations (spreadsheet_id, round0_tab, round1_tab, enabled)
        VALUES ($1, 'Round 0', 'Round 1', false) RETURNING id`,

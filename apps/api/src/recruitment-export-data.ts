@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import type { RecruitmentMcqExport } from '@gdg/shared';
+import { promptWithCode, type RecruitmentMcqExport } from '@gdg/shared';
 
 export async function loadRecruitmentMcqExport(
   pool: Pick<Pool, 'query'>,
@@ -90,7 +90,7 @@ export async function loadRecruitmentMcqExport(
       revisionId: row.revision_id,
       testKey,
       title: row.title,
-      prompt: row.prompt_markdown,
+      prompt: promptWithCode(row.prompt_markdown, candidate.codeBlock),
       durationSeconds: row.duration_seconds,
       difficulty: row.difficulty,
       answerMode: typeof privatePayload.answerMode === 'string' ? privatePayload.answerMode : 'single',

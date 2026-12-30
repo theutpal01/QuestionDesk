@@ -9,7 +9,7 @@ test('Recruitment queue selection excludes a question whose revision changed aft
     round: 'R0', type: 'MCQ', domain_id: '33333333-3333-4333-8333-333333333333',
     domain_slug: 'computer-science', domain_name: 'Computer Science',
     subdomain_id: null, subdomain_slug: null, subdomain_name: null,
-    title: 'Question', prompt_markdown: 'Prompt', duration_seconds: 60,
+    title: 'Question', prompt_markdown: 'Prompt', code_block: null, tags: [], duration_seconds: 60,
     difficulty: 'EASY', difficulty_marks: { EASY: 1, MEDIUM: 2, HARD: 3 },
     private_payload: {}, question_image_url: null, question_image_alt: null,
     question_image_type: null,

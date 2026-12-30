@@ -188,11 +188,11 @@ router.get('/dashboard', async (_request, response) => {
       ),
       query(`SELECT count(DISTINCT q.id)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND EXISTS (
         SELECT 1 FROM audit_events e WHERE e.entity_type = 'QUESTION' AND e.entity_id = q.id
-          AND e.action IN ('QUESTION_SUBMITTED', 'ADMIN_LATE_SUBMISSION_EXCEPTION') AND e.summary->>'revisionId' = q.current_revision_id::text
+          AND e.action IN ('QUESTION_SUBMITTED', 'ADMIN_LATE_SUBMISSION_EXCEPTION', 'APPROVED_QUESTION_EDITED') AND e.summary->>'revisionId' = q.current_revision_id::text
       )`),
-      query(`SELECT count(DISTINCT q.id)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND EXISTS (
+      query(`SELECT count(DISTINCT q.id)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND (q.status = 'APPROVED' OR EXISTS (
         SELECT 1 FROM review_actions a WHERE a.question_id = q.id AND a.revision_id = q.current_revision_id AND a.stage = 'LEAD' AND a.decision = 'APPROVE'
-      )`),
+      ))`),
       query(
         `SELECT count(*)::int AS count FROM questions q WHERE q.deleted_at IS NULL AND q.status = 'APPROVED' AND q.published_revision_id = q.current_revision_id`,
       ),

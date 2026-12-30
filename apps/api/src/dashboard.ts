@@ -25,7 +25,7 @@ router.get('/me', async (request, response) => {
           count(*) FILTER (WHERE status = 'DRAFT')::int AS drafts,
           count(*) FILTER (WHERE status IN ('CHANGES_REQUESTED_LEAD', 'CHANGES_REQUESTED_ADMIN'))::int AS changes_requested,
           count(*) FILTER (WHERE EXISTS (SELECT 1 FROM audit_events e WHERE e.entity_type = 'QUESTION' AND e.entity_id = q.id
-            AND e.action IN ('QUESTION_SUBMITTED', 'ADMIN_LATE_SUBMISSION_EXCEPTION') AND e.summary->>'revisionId' = q.current_revision_id::text))::int AS submitted
+            AND e.action IN ('QUESTION_SUBMITTED', 'ADMIN_LATE_SUBMISSION_EXCEPTION', 'APPROVED_QUESTION_EDITED') AND e.summary->>'revisionId' = q.current_revision_id::text))::int AS submitted
         FROM questions q WHERE q.author_id = $1 AND q.deleted_at IS NULL`,
         [auth.userId],
       ),

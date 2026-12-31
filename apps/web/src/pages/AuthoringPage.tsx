@@ -2021,7 +2021,8 @@ export function AuthoringPage() {
                     placeholder="What does this program print?"
                   />
                   <small className="field-hint">
-                    Markdown works here: lists, links, `code` and headings.
+                    Markdown works here: lists, links, tables, `code` and
+                    headings.
                   </small>
                   <FieldError
                     id="question-prompt-error"

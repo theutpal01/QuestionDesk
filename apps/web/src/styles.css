@@ -524,6 +524,25 @@
     border-left: 3px solid var(--line-strong);
     color: var(--ink-soft);
   }
+  .markdown-table {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .markdown-table table {
+    border-collapse: collapse;
+    overflow-wrap: normal;
+  }
+  .markdown-table th,
+  .markdown-table td {
+    padding: 6px 12px;
+    border: 1px solid var(--line-strong);
+    text-align: left;
+    vertical-align: top;
+  }
+  .markdown-table th {
+    background: var(--code-surface);
+    font-weight: 600;
+  }
   .markdown-content a {
     color: var(--blue-strong);
   }

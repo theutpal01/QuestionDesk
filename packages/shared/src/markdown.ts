@@ -5,6 +5,8 @@ export type MarkdownInline =
   | { type: 'image'; href: string; alt: string }
   | { type: 'break' };
 
+export type MarkdownAlign = 'left' | 'center' | 'right' | null;
+
 export type MarkdownBlock =
   | {
       type: 'paragraph' | 'heading' | 'quote';
@@ -13,10 +15,54 @@ export type MarkdownBlock =
     }
   | { type: 'list'; ordered: boolean; items: MarkdownInline[][] }
   | { type: 'code'; language: string; value: string }
+  | {
+      type: 'table';
+      align: MarkdownAlign[];
+      header: MarkdownInline[][];
+      rows: MarkdownInline[][][];
+    }
   | { type: 'rule' };
 
 // `![alt](url "title")`: captures alt and href; the title is discarded.
 const imagePattern = String.raw`!\[([^\]]*)\]\(([^\s)]+)(?:\s+"[^"]*")?\)`;
+
+// Lines that start another block, and so end a table.
+const blockStart =
+  /^\s{0,3}(?:```|>|#{1,6}\s|(?:[-+*]|\d+[.)])\s+\S|(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$)/;
+
+/** Split a table row on its unescaped pipes; `\|` is a literal pipe. */
+function splitTableRow(line: string): string[] {
+  const cells = [''];
+  for (const part of line.trim().match(/\\[\\|]|\||[^\\|]+|\\/g) ?? []) {
+    if (part === '|') cells.push('');
+    else cells[cells.length - 1] += part === '\\|' ? '|' : part;
+  }
+  // The outer pipes are optional and do not make cells of their own.
+  if (cells.length > 1 && !cells[0]!.trim()) cells.shift();
+  if (cells.length > 1 && line.trim().endsWith('|') && !cells.at(-1))
+    cells.pop();
+  return cells.map((cell) => cell.trim());
+}
+
+/** Column alignments when `delimiter` turns `header` into a table, else null. */
+function tableAlignment(
+  header: string,
+  delimiter: string | undefined,
+): MarkdownAlign[] | null {
+  if (!delimiter?.includes('|') || !/^\s{0,3}[|:\-\s]+$/.test(delimiter))
+    return null;
+  const marks = splitTableRow(delimiter);
+  if (
+    !marks.every((mark) => /^:?-+:?$/.test(mark)) ||
+    splitTableRow(header).length !== marks.length
+  )
+    return null;
+  return marks.map((mark) => {
+    const right = mark.endsWith(':');
+    if (mark.startsWith(':')) return right ? 'center' : 'left';
+    return right ? 'right' : null;
+  });
+}
 
 /** Parse the supported Markdown subset into inert data. Raw HTML is always text. */
 export function parseMarkdown(markdown: string): MarkdownBlock[] {
@@ -91,6 +137,24 @@ export function parseMarkdown(markdown: string): MarkdownBlock[] {
         index += 1;
       }
       blocks.push({ type: 'list', ordered, items });
+      continue;
+    }
+    const align = tableAlignment(line, lines[index + 1]);
+    if (align) {
+      flushParagraph();
+      index += 1;
+      const rows: MarkdownInline[][][] = [];
+      while (lines[index + 1]?.trim() && !blockStart.test(lines[index + 1]!)) {
+        const cells = splitTableRow(lines[++index]!);
+        // Short rows are padded and extra cells dropped, as in GitHub tables.
+        rows.push(align.map((_, column) => parseInline(cells[column] ?? '')));
+      }
+      blocks.push({
+        type: 'table',
+        align,
+        header: splitTableRow(line).map(parseInline),
+        rows,
+      });
       continue;
     }
     paragraph.push(line);
@@ -196,6 +260,8 @@ export function collectImageUrls(
   };
   for (const block of parseMarkdown(markdown)) {
     if (block.type === 'list') block.items.forEach(visit);
+    else if (block.type === 'table')
+      [block.header, ...block.rows].forEach((row) => row.forEach(visit));
     else if ('children' in block) visit(block.children);
   }
   return images;

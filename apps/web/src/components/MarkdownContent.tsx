@@ -44,6 +44,44 @@ function renderBlock(block: MarkdownBlock, key: number): ReactNode {
       </Tag>
     );
   }
+  if (block.type === 'table') {
+    const alignment = (column: number) => ({
+      textAlign: block.align[column] ?? undefined,
+    });
+    return (
+      // Focusable, so a wide table can be scrolled from the keyboard.
+      <div
+        className="markdown-table"
+        key={key}
+        role="region"
+        aria-label="Table"
+        tabIndex={0}
+      >
+        <table>
+          <thead>
+            <tr>
+              {block.header.map((cell, column) => (
+                <th key={column} scope="col" style={alignment(column)}>
+                  {renderInline(cell)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {block.rows.map((row, index) => (
+              <tr key={index}>
+                {row.map((cell, column) => (
+                  <td key={column} style={alignment(column)}>
+                    {renderInline(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
   const children = renderInline(block.children);
   if (block.type === 'quote')
     return <blockquote key={key}>{children}</blockquote>;

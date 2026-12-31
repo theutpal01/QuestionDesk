@@ -550,3 +550,60 @@ test('the code example is joined to the prompt as one intact code block', () => 
     { type: 'code', language: 'sql', value: 'SELECT 1' },
   );
 });
+
+test('Markdown tables follow the GitHub rules', () => {
+  const text = (nodes) => nodes.map((node) => node.value ?? '').join('');
+  const blocks = parseMarkdown(
+    [
+      'Look at:',
+      '| id | name | n |',
+      '|:---|:--:|--:|',
+      '| 1 | `a\\|b` | **x** |',
+      '| 2 |',
+      '| 3 | b | c | extra |',
+      '',
+      'After',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    blocks.map((block) => block.type),
+    ['paragraph', 'table', 'paragraph'],
+  );
+  const table = blocks[1];
+  assert.deepEqual(table.align, ['left', 'center', 'right']);
+  assert.deepEqual(table.header.map(text), ['id', 'name', 'n']);
+  assert.deepEqual(table.rows[0][1], [{ type: 'code', value: 'a|b' }]);
+  assert.equal(table.rows[0][2][0].type, 'strong');
+  assert.deepEqual(table.rows[1].map(text), ['2', '', '']);
+  assert.deepEqual(table.rows[2].map(text), ['3', 'b', 'c']);
+
+  // The outer pipes are optional, and an empty first or last cell is kept.
+  const bare = parseMarkdown('a | b\n--- | ---\n1 | 2\n| | 4 |\n| 5 | |')[0];
+  assert.deepEqual(
+    bare.rows.map((row) => row.map(text)),
+    [
+      ['1', '2'],
+      ['', '4'],
+      ['5', ''],
+    ],
+  );
+  // Another block ends the table.
+  assert.deepEqual(
+    parseMarkdown('| a |\n|---|\n| 1 |\n```sql\nx\n```').map((b) => b.type),
+    ['table', 'code'],
+  );
+  // Pipes alone, or a mismatched divider, are not a table.
+  for (const plain of ['a | b\nc | d', 'x || y', '| a | b |\n|---|\n| 1 |'])
+    assert.deepEqual(
+      parseMarkdown(plain).map((block) => block.type),
+      ['paragraph'],
+    );
+  assert.equal(parseMarkdown('```\n| a |\n|---|\n```')[0].type, 'code');
+  // Images in cells must still reach the image host check.
+  assert.deepEqual(
+    collectImageUrls(
+      '| ![h](https://evil.test/h.png) |\n|---|\n| ![c](https://evil.test/c.png) |',
+    ).map((image) => image.alt),
+    ['h', 'c'],
+  );
+});

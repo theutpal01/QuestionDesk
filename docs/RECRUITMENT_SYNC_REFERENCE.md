@@ -214,8 +214,8 @@ differently in Recruitment today:
 |---|---|---|---|
 | `H~2~O` in a prompt | As typed | 2 is struck through | `remarkGfm` with `singleTilde: false` |
 | `~~gone~~` in an option | Struck through | As typed | Use the same plugins for options |
-| Table in a prompt | As typed | A real table | None needed |
-| Table in an option | As typed | As typed, joined on one line | Same plugins as the prompt |
+| Table in a prompt | A real table | A real table | None needed |
+| Table in an option | A real table | As typed, joined on one line | Same plugins as the prompt |
 | `\*` | Backslash is shown | Backslash is removed | Accept, or fix the question |
 | Line starting with 4 spaces | Normal text | Code block | Accept, or fix the question |
 | `www.example.com` in a prompt | Plain text | A link | Accept |
